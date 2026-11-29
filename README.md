@@ -171,9 +171,9 @@ from xbrlkit.serve import FilingSession
 
 session = FilingSession()
 model = session.load("NVDA").model  # or "NVDA 10-Q", "cik:accession", "lei:…", a path
-holon = to_holon(model)             # holon.jsonld text
+holon = to_holon(model)  # holon.jsonld text
 tavi, gaps = to_tavi_report(model)  # the TAVI model, and what it could not carry
-model = from_holon_json(holon)      # and back again
+model = from_holon_json(holon)  # and back again
 session.close()
 ```
 
@@ -188,7 +188,15 @@ on it.
 
 ```python
 from datetime import date
-from xbrlkit.author import ConceptRow, EntityRow, FactRow, LineRow, ReportRows, SectionRow, build_report
+from xbrlkit.author import (
+  ConceptRow,
+  EntityRow,
+  FactRow,
+  LineRow,
+  ReportRows,
+  SectionRow,
+  build_report,
+)
 from xbrlkit.check import check_report
 
 model = build_report(
@@ -211,10 +219,22 @@ model = build_report(
       )
     ],
     facts=[
-      FactRow(concept="us-gaap:Assets", value=600, end=date(2026, 10, 31), unit="USD",
-              decimals=0, source="package.xlsx#sheet=BS&cell=B10"),
-      FactRow(concept="us-gaap:Cash", value=600, end=date(2026, 10, 31), unit="USD",
-              decimals=0, source="package.xlsx#sheet=BS&cell=B4"),
+      FactRow(
+        concept="us-gaap:Assets",
+        value=600,
+        end=date(2026, 10, 31),
+        unit="USD",
+        decimals=0,
+        source="package.xlsx#sheet=BS&cell=B10",
+      ),
+      FactRow(
+        concept="us-gaap:Cash",
+        value=600,
+        end=date(2026, 10, 31),
+        unit="USD",
+        decimals=0,
+        source="package.xlsx#sheet=BS&cell=B4",
+      ),
     ],
   )
 )
