@@ -135,8 +135,8 @@ from here instead of carrying the EDGAR plugin itself:
 ```python
 from xbrlkit.parse import configure_webcache, register_sec_transforms
 
-configure_webcache(cntlr, cache_dir)   # the same cache, spacing and backoff
-register_sec_transforms()              # the SEC inline-XBRL transforms this package vendors
+configure_webcache(cntlr, cache_dir)  # the same cache, spacing and backoff
+register_sec_transforms()  # the SEC inline-XBRL transforms this package vendors
 ```
 
 ## Taxonomy packages

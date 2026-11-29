@@ -12,9 +12,9 @@ index, and a download that fetches a filing's package.
 from xbrlkit.filings_org import FilingsOrgClient
 
 client = FilingsOrgClient()
-client.entity("213800H2PQMIF3OVZY47")            # KAINOS GROUP PLC
-client.entity_filings("213800H2PQMIF3OVZY47")    # newest period first
-client.filings(country="FI", limit=25)           # by country
+client.entity("213800H2PQMIF3OVZY47")  # KAINOS GROUP PLC
+client.entity_filings("213800H2PQMIF3OVZY47")  # newest period first
+client.filings(country="FI", limit=25)  # by country
 ```
 
 ```bash

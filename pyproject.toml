@@ -64,7 +64,7 @@ mcp = [
 ]
 dev = [
     "basedpyright>=1.21",
-    "ruff>=0.12",
+    "ruff==0.17.6",
     "pytest>=8.3",
     "pytest-asyncio>=0.26",
     "build>=1.0",

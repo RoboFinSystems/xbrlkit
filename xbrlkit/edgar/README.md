@@ -21,7 +21,9 @@ from xbrlkit.edgar import EdgarClient, download_filing
 client = EdgarClient()
 cik = client.ticker_to_cik("MMM")
 latest = client.list_filings(cik, forms=["10-K"])[0]
-package = download_filing(client, cik, latest.accession, Path("data"))  # the Arelle load target
+package = download_filing(
+  client, cik, latest.accession, Path("data")
+)  # the Arelle load target
 ```
 
 The SEC **User-Agent** is a courtesy here as everywhere — EDGAR works under a

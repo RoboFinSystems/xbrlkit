@@ -29,8 +29,8 @@ conforms  https://robosystems.ai/report/0000320193-24-000123
 from xbrlkit.holon import validate_holon
 
 result = validate_holon(text)
-result.conforms   # the file meets the format
-result.ok         # ... and the report inside it holds together
+result.conforms  # the file meets the format
+result.ok  # ... and the report inside it holds together
 result.graphs["scene"].findings
 ```
 
