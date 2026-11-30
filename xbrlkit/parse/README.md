@@ -19,6 +19,9 @@ close(mx.modelManager.cntlr)
 | `arelle_load.py` | Builds a headless Arelle controller (inline XBRL on, SEC transforms registered, the cache policy below) and loads a document. Raises `DtsResolutionError` when part of the DTS could not be resolved |
 | `to_model.py` | Walks the loaded `ModelXbrl` into [`XbrlModel`](../model.py) — every fact (numeric and text), every concept in the DTS, every network, dimensional qualifiers as first-class objects |
 | `cache.py` | The Arelle web cache: status, download, bundle, extract |
+| `taxonomy_resolver.py` | Gives `load_model` the packages for a filing that names a [registered taxonomy](#registered-taxonomies) by bare file name |
+| `taxonomy_cache.py` | The hash-checked cache of those taxonomies: add, fetch |
+| `nse_registry.py` | Which taxonomies are registered. Data only |
 | `ids.py` | Deterministic UUID5 ids, so a period or a unit resolves to the same id in every run, process and machine |
 
 Periods are built by [`xbrlkit.periods`](../periods.py) rather than here,
@@ -151,3 +154,56 @@ where the same package as a zip registers cleanly.
 A package is registered for the one load. Arelle keeps its registrations for
 the life of the process, so `load_model` clears them first: a later filing
 never resolves through an earlier filing's catalog.
+
+## Registered taxonomies
+
+Some filings come with no package and no URL. An NSE results filing names
+`Ind-AS_entry_point_2020-03-31.xsd`, Arelle looks beside the filing, finds
+nothing, and returns every fact undefined without raising.
+[`load_model`](arelle_load.py) is unchanged: it registers the `packages` it is
+given. The resolver beside it works out what to give:
+
+```python
+from xbrlkit.parse import close, load_model, registry_packages
+
+with registry_packages("filing.xml") as resolved:
+  mx = load_model("filing.xml", packages=resolved.packages)
+resolved.check(mx)  # refuses a load that did not find the taxonomy
+close(mx.modelManager.cntlr)
+```
+
+`FilingSession` (so `view`, `serve` and the MCP server) and `xbrlkit build` do
+this already. It raises `TaxonomyError` where it cannot go on.
+
+**Selection** is by the `schemaRef`'s file name, and picks one taxonomy. A
+filing that declares a `http://www.bseindia.com/xbrl/fin/` namespace and names
+no registered one is refused, as is any filing naming two. Everything else is
+left alone: packages the caller gives, a package the filing sits in, a schema
+already beside the filing, an absolute `schemaRef`, a URL, other filings.
+
+**The cache** is `<cache_dir>/taxonomies/nse/<archive sha256>/<taxonomy>/`
+(`cache_dir` follows `XBRL_HOLON_CACHE_DIR`). By default it is filled only by
+hand, and a miss says what to download:
+
+```bash
+xbrlkit cache taxonomy add <zip>   # a downloaded archive, matched by SHA-256
+xbrlkit cache taxonomy list
+```
+
+`XBRLKIT_TAXONOMY_FETCH=true` (`Config.taxonomy_fetch`) lets a miss download
+the pinned URL, with the same hash check; offline never fetches. A file that
+does not match the pin is refused either way: the archive has changed, and the
+registry is updated on purpose.
+
+**The load** gets a package generated for it in a temporary directory, never
+beside the filing. Arelle keeps the entry point's address in the filing's
+folder, so the catalog rewrites that path and every path the entry point reaches
+by relative reference to the cached file, and remaps a bare
+`xbrl-instance-2003-12-31.xsd` import to xbrl.org where a taxonomy has one.
+`resolved.check` then requires every concept the taxonomy declares to be in the
+model, because a path missed here would be silent. A fact the taxonomy does not
+declare does not refuse the load.
+
+**Adding a taxonomy** is a record in `nse_registry.py`: the archive and its
+hash, the zip and folder inside it, the entry file, and the `schemaRef` names
+that select it. List one when a real filing has verified it.
