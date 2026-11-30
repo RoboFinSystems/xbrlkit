@@ -145,7 +145,7 @@ def _evaluate(path: Path, kind: str, query: str, max_rows: int) -> dict[str, Any
   else:
     db = lbug.Database(":memory:")
     conn = lbug.Connection(db)
-    for statement in (path / "schema.cypher").read_text().split(";\n"):
+    for statement in (path / "schema.cypher").read_text(encoding="utf-8").split(";\n"):
       if statement.strip():
         conn.execute(statement)
   try:

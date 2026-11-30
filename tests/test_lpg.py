@@ -3,15 +3,18 @@ schema it writes into (``xbrlkit.schema``)."""
 
 from __future__ import annotations
 
+import sys
 import uuid
 from datetime import date
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 
 import pyarrow.parquet as pq
 import pytest
 
 from tests.conftest import ladybug_or_skip
 from xbrlkit import schema
+from xbrlkit.cypher import _evaluate
 from xbrlkit.model import (
   Arc,
   Concept,
@@ -777,6 +780,36 @@ class TestIcebug:
       "storage = 'hf://datasets/acme/filings/main/mmm'" in hosted
       and local not in hosted
     )
+
+  def test_schema_cypher_round_trips_as_utf8_with_lf(
+    self, model, tmp_path: Path, monkeypatch
+  ):
+    """``schema.cypher`` is UTF-8 with LF line ends on every platform, and
+    ``xbrlkit.cypher`` reads back what was written. The engine is stubbed, so
+    what is compared is the text the reader hands it."""
+    executed: list[str] = []
+    result = SimpleNamespace(get_column_names=list, has_next=lambda: False)
+    connection = SimpleNamespace(
+      execute=lambda statement: executed.append(statement) or result,
+      close=lambda: None,
+    )
+    engine = SimpleNamespace(
+      Database=lambda *_: SimpleNamespace(close=lambda: None),
+      Connection=lambda _: connection,
+    )
+    monkeypatch.setitem(sys.modules, "ladybug", engine)
+    storage = "hf://datasets/zürich/filings/main/mmm"
+    write_icebug(to_graph_tables(model), tmp_path / "tree", storage=storage)
+
+    data = (tmp_path / "tree" / "schema.cypher").read_bytes()
+    assert b"\r\n" not in data
+    text = data.decode("utf-8")
+    assert storage in text
+
+    query = "RETURN 1"
+    _evaluate(tmp_path / "tree", "icebug", query, 1)
+    assert executed[-1] == query
+    assert "".join(f"{s};\n" for s in executed[:-1]) == text
 
   def test_a_rewrite_replaces_the_tree(self, model, tmp_path: Path):
     write_icebug(to_graph_tables(model), tmp_path / "tree")

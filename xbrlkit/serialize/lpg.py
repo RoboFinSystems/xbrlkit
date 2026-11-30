@@ -880,7 +880,9 @@ def write_icebug(
     )
     statements.append(spec.ddl() + with_clause)
 
-  (out_dir / "schema.cypher").write_text("".join(f"{s};\n" for s in statements))
+  (out_dir / "schema.cypher").write_text(
+    "".join(f"{s};\n" for s in statements), encoding="utf-8", newline="\n"
+  )
   return out_dir
 
 
