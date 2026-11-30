@@ -118,7 +118,7 @@ def _load(path: Path, tmp_path: Path, packages: Sequence[Path] = ()) -> Loaded:
         or "entry_point" in Path(d.filepath).name
       ],
       rows=rows,
-      dropped=report.facts_dropped if report else 0,
+      dropped=report.dropped_facts if report else 0,
     )
   finally:
     close(mx.modelManager.cntlr)
