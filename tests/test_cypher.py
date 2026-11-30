@@ -9,9 +9,8 @@ import pytest
 from xbrlkit.cypher import CypherError, check_query, graph_kind, run_cypher
 from xbrlkit.serialize import build_lbug, to_graph_tables, write_icebug
 
+from .conftest import ladybug_or_skip
 from .test_serve import _model
-
-pytest.importorskip("ladybug")
 
 REVENUE = (
   "MATCH (f:Fact {has_dimensions: false})-[:FACT_HAS_ELEMENT]->"
@@ -22,6 +21,7 @@ REVENUE = (
 
 @pytest.fixture(scope="module")
 def graphs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+  ladybug_or_skip()
   root = tmp_path_factory.mktemp("graphs")
   tables = to_graph_tables(_model())
   return {

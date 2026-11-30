@@ -10,6 +10,7 @@ from pathlib import Path, PureWindowsPath
 import pyarrow.parquet as pq
 import pytest
 
+from tests.conftest import ladybug_or_skip
 from xbrlkit import schema
 from xbrlkit.model import (
   Arc,
@@ -629,7 +630,7 @@ class TestParquetAndDatabase:
     assert label.column_names == ["from", "to", "element_uri"]
 
   def test_build_and_query_a_database(self, model, tmp_path: Path):
-    lbug = pytest.importorskip("ladybug")
+    lbug = ladybug_or_skip()
     tables = to_graph_tables(model)
     path = build_lbug(tables, tmp_path / "filing.lbdb")
     assert path.exists()
@@ -657,12 +658,11 @@ class TestParquetAndDatabase:
       db.close()
 
   def test_rebuild_replaces_an_existing_database(self, model, tmp_path: Path):
-    pytest.importorskip("ladybug")
+    lbug = ladybug_or_skip()
     tables = to_graph_tables(model)
     path = tmp_path / "filing.lbdb"
     build_lbug(tables, path)
     build_lbug(GraphTables(), path)
-    lbug = __import__("ladybug")
     db = lbug.Database(str(path), read_only=True)
     conn = lbug.Connection(db)
     try:
@@ -800,7 +800,7 @@ class TestIcebug:
     the same table in a ``.lbdb`` built from the same rows — from another
     working directory, since the storage path is absolute. Typed patterns only:
     untyped ones are wrong on icebug-disk tables (LadybugDB/ladybug#1066)."""
-    lbug = pytest.importorskip("ladybug")
+    lbug = ladybug_or_skip()
     tables = to_graph_tables(model)
     built = build_lbug(tables, tmp_path / "filing.lbdb")
     write_icebug(tables, tmp_path / "tree")
@@ -954,7 +954,7 @@ class TestMerge:
   def test_a_stack_reads_both_reports_from_either_container(
     self, model, tmp_path: Path
   ):
-    lbug = pytest.importorskip("ladybug")
+    lbug = ladybug_or_skip()
     merged = merge_graph_tables(
       [to_graph_tables(model), to_graph_tables(_next_year(model))]
     )

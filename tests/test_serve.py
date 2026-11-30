@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from tests.conftest import ladybug_or_skip
 from xbrlkit.model import (
   Arc,
   Concept,
@@ -1005,7 +1006,10 @@ STACKED_REVENUE = (
 def test_export_graph_stacks_filings(
   loaded: LoadedFiling, tmp_path: Path, fmt: str
 ) -> None:
-  pytest.importorskip("ladybug" if fmt == "lpg" else "pyarrow")
+  if fmt == "lpg":
+    ladybug_or_skip()
+  else:
+    pytest.importorskip("pyarrow")
   second = _next_year(loaded)
   out = tools.export_graph([loaded, second, loaded], fmt, tmp_path)
   assert out["filings"] == ["acme", "acme-2025"]  # a repeat is stacked once
@@ -1028,7 +1032,7 @@ def test_export_graph_refuses_a_document_format(
 def test_a_graph_an_earlier_release_named_lbug_is_still_read(
   loaded: LoadedFiling, tmp_path: Path
 ) -> None:
-  pytest.importorskip("ladybug")
+  ladybug_or_skip()
   written = Path(tools.export_filing(loaded, "lpg", tmp_path)["path"])
   assert written.name == "acme.lbdb"
   written.rename(tmp_path / "acme-old.lbug")
@@ -1040,7 +1044,7 @@ def test_a_graph_an_earlier_release_named_lbug_is_still_read(
 def test_run_cypher_reads_the_exported_graphs(
   loaded: LoadedFiling, tmp_path: Path
 ) -> None:
-  pytest.importorskip("ladybug")
+  ladybug_or_skip()
   with pytest.raises(tools.ToolError, match="export one first"):
     tools.run_cypher(tmp_path, STACKED_REVENUE)
   tools.export_graph([loaded, _next_year(loaded)], "icebug", tmp_path)
@@ -2180,7 +2184,7 @@ async def test_server_lists_and_calls_tools(
 async def test_graph_tools_stack_and_query_over_mcp(
   session: FilingSession, loaded: LoadedFiling, tmp_path: Path
 ) -> None:
-  pytest.importorskip("ladybug")
+  ladybug_or_skip()
   from mcp.client import Client
 
   from xbrlkit.serve import build_server
