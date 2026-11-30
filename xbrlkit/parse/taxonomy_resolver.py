@@ -74,7 +74,7 @@ class Resolution:
   """What to load a filing with, and what the load has to have found."""
 
   source: str
-  packages: list[Path]
+  packages: list[str | Path]
   # ``None`` when the resolver added nothing.
   taxonomy: Taxonomy | None = None
   # (namespace, name) of every concept the taxonomy's schemas declare.
@@ -82,8 +82,8 @@ class Resolution:
 
   def check(self, mx: Any) -> None:
     """Raise :class:`TaxonomyError` unless the loaded model holds every concept
-    of the chosen taxonomy. A fact the taxonomy does not declare is not this
-    check's business; the parse counts it."""
+    of the chosen taxonomy. A fact the taxonomy does not declare does not refuse
+    a load."""
     if self.taxonomy is None:
       return
     loaded = {(q.namespaceURI, q.localName) for q in mx.qnameConcepts}
@@ -117,7 +117,7 @@ def registry_packages(
   source = str(filing)
   selection = None if packages else select(filing, taxonomies)
   if selection is None:
-    yield Resolution(source=source, packages=[Path(p) for p in packages])
+    yield Resolution(source=source, packages=list(packages))
     return
   taxonomy = selection.taxonomy
   _obtain(taxonomy, Path(filing).name, config, taxonomies)

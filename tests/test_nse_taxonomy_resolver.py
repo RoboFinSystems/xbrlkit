@@ -331,14 +331,16 @@ class TestSelectionRefuses:
 
 
 class TestHandSetupIsLeftAlone:
-  def _passes_through(self, path: Path, packages: Sequence[Path] = ()) -> None:
+  def _passes_through(self, path: Path, packages: Sequence[str | Path] = ()) -> None:
     with registry_packages(path, packages=packages, config=_config()) as resolved:
       assert resolved.taxonomy is None
       assert resolved.packages == list(packages)
 
   def test_packages_the_caller_gives(self, mini: MiniArchive, tmp_path: Path) -> None:
     report = _write(tmp_path / "filings", filing(INDAS_2020, "2020-03-31"))
-    self._passes_through(report, [tmp_path / "mine.zip"])
+    self._passes_through(
+      report, [tmp_path / "mine.zip", "https://example.invalid/theirs.zip"]
+    )
 
   def test_a_package_the_filing_sits_in(
     self, mini: MiniArchive, tmp_path: Path
