@@ -50,7 +50,7 @@ from .config import Config
 from .edgar import EdgarClient, download_filing
 from .edgar.items import parse_items
 from .model import EntityIdentity, FilingMeta, XbrlModel
-from .parse import close, load_model, to_xbrl_model
+from .parse import close, load_model, registry_packages, to_xbrl_model
 from .serialize import (
   build_lbug,
   to_clawdog_report,
@@ -175,8 +175,10 @@ def _build_one(
   info = client.company_info(cik)
   with tempfile.TemporaryDirectory() as tmp:
     target = download_filing(client, cik, accession, Path(tmp))
-    mx = load_model(target, cache_dir=cache_dir)
+    with registry_packages(target, config=client.config) as resolved:
+      mx = load_model(target, cache_dir=cache_dir, packages=resolved.packages)
     try:
+      resolved.check(mx)
       filing = filing_meta(client.config.sec_base_url, cik, accession, ref, target.name)
       model = to_xbrl_model(mx, filing, entity=entity_identity(info))
     finally:

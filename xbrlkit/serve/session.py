@@ -19,11 +19,12 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from collections.abc import Mapping
-from typing import Any, Literal
+from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Literal
 from zipfile import BadZipFile, ZipFile
 
 import requests
@@ -49,6 +50,9 @@ from xbrlkit.text.narrative import (
 )
 from xbrlkit.text.xml import XmlDocument, parse_xml_document, raw_document_name
 from xbrlkit.text.xml import render as render_xml
+
+if TYPE_CHECKING:
+  from xbrlkit.parse.taxonomy_resolver import Resolution
 
 SectionKind = Literal["item", "text_block", "records"]
 
@@ -1244,14 +1248,16 @@ class FilingSession:
     self._missing = None
     if packages is None:
       packages = _taxonomy_packages(target)
-    with _ARELLE_LOCK:
+    # With no package of the filing's own, a registered taxonomy it names by
+    # bare file name is resolved from the cache.
+    with _registry_resolution(target, packages, self.config) as resolved, _ARELLE_LOCK:
       try:
         mx = load_model(
           target,
           cache_dir=self.config.arelle_cache_dir,
           offline=self.config.arelle_offline,
           timeout=self.config.arelle_timeout,
-          packages=packages,
+          packages=resolved.packages,
           config=self.config,
         )
       except DtsResolutionError as exc:
@@ -1270,6 +1276,7 @@ class FilingSession:
           "it recognises (a TAVI, holon or OIM file needs its importer)."
         ) from exc
       try:
+        resolved.check(mx)
         unresolved = list(load_state(mx.modelManager.cntlr).unresolved)
         undefined = _undefined_facts(mx)
         if filing is None:
@@ -1776,6 +1783,22 @@ def _tag_prefix(fact: Any) -> str:
   name = fact.get("name") or ""
   prefix = name.partition(":")[0] if ":" in name else getattr(fact, "prefix", None)
   return prefix or "(no prefix)"
+
+
+@contextmanager
+def _registry_resolution(
+  target: Path | str, packages: list[Path], config: Config
+) -> Iterator[Resolution]:
+  """:func:`~xbrlkit.parse.registry_packages` for the session: a taxonomy that
+  cannot be resolved is a :class:`SourceError`, which carries its message to the
+  caller."""
+  from xbrlkit.parse import TaxonomyError, registry_packages
+
+  try:
+    with registry_packages(target, packages=packages, config=config) as resolved:
+      yield resolved
+  except TaxonomyError as exc:
+    raise SourceError(str(exc)) from exc
 
 
 def _taxonomy_packages(target: Path | str) -> list[Path]:
