@@ -97,6 +97,15 @@ def _parse(tmp_path: Path, body: str) -> XbrlModel:
     close(mx.modelManager.cntlr)
 
 
+def _offline_session(tmp_path: Path):
+  """A session that loads like ``_parse``: offline, against a cache of its own,
+  so the suite never fetches the XBRL base schemas from xbrl.org."""
+  from xbrlkit.config import Config
+  from xbrlkit.serve.session import FilingSession
+
+  return FilingSession(Config(cache_dir=tmp_path / "cache", arelle_offline=True))
+
+
 def _by_context_value(model: XbrlModel) -> dict[str, tuple[date | None, date | None]]:
   periods = {p.id: p for p in model.periods}
   return {
@@ -276,7 +285,6 @@ def test_the_recovered_mark_travels_through_holon_and_tavi(tmp_path: Path):
 
 def test_the_load_receipt_and_describe_filing_say_what_the_parse_did(tmp_path: Path):
   from xbrlkit.serve import tools
-  from xbrlkit.serve.session import FilingSession
 
   (tmp_path / "t.xsd").write_text(SCHEMA)
   instance = tmp_path / "i.xml"
@@ -289,7 +297,7 @@ def test_the_load_receipt_and_describe_filing_say_what_the_parse_did(tmp_path: P
     + _fact("Revenue", "Declared", 5)
     + "</xbrli:xbrl>\n"
   )
-  loaded = FilingSession().load(str(instance))
+  loaded = _offline_session(tmp_path).load(str(instance))
 
   for payload in (tools.load_receipt(loaded), tools.describe_filing(loaded)):
     report = payload["parse_report"]
@@ -445,7 +453,6 @@ def test_the_corrected_mark_travels_and_describe_filing_lists_both(tmp_path: Pat
   from xbrlkit.model import CORRECTED_CONTEXT
   from xbrlkit.serialize import to_holon
   from xbrlkit.serve import tools
-  from xbrlkit.serve.session import FilingSession
 
   model = _parse(tmp_path, _quarter_and_year() + _segments())
   back = from_holon_json(to_holon(model))
@@ -457,7 +464,7 @@ def test_the_corrected_mark_travels_and_describe_filing_lists_both(tmp_path: Pat
   instance.write_text(
     HEAD + _quarter_and_year(four_total=301) + _segments() + "</xbrli:xbrl>\n"
   )
-  loaded = FilingSession().load(str(instance))
+  loaded = _offline_session(tmp_path).load(str(instance))
   report = tools.describe_filing(loaded)["parse_report"]
   assert report["unverified_contexts"][0]["context"] == "FourSeg01D"
   assert report["unverified_contexts"][0]["reason"] == "sum_mismatch"
@@ -465,7 +472,9 @@ def test_the_corrected_mark_travels_and_describe_filing_lists_both(tmp_path: Pat
 
   instance2 = tmp_path / "k.xml"
   instance2.write_text(HEAD + _quarter_and_year() + _segments() + "</xbrli:xbrl>\n")
-  report = tools.describe_filing(FilingSession().load(str(instance2)))["parse_report"]
+  report = tools.describe_filing(_offline_session(tmp_path).load(str(instance2)))[
+    "parse_report"
+  ]
   assert report["facts_in_corrected_contexts"] == 2
   assert report["corrected_contexts"][0]["context"] == "FourSeg01D"
   assert report["corrected_contexts"][0]["start"] == "2022-04-01"
