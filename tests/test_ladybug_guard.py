@@ -1,5 +1,5 @@
 """Tests for ``ladybug_or_skip``, the guard on the tests that need the engine.
-The engine is stubbed, so these run whether or not the real one loads."""
+The engine and the platform are stubbed, so these run the same everywhere."""
 
 from __future__ import annotations
 
@@ -10,26 +10,50 @@ import pytest
 
 from tests.conftest import ladybug_or_skip
 
+LOAD_ERRORS = [ImportError, OSError, RuntimeError]
+
+
+def _engine_that_does_not_load(monkeypatch, error: type[Exception]) -> None:
+  def database(path):
+    raise error("the extension did not load")
+
+  monkeypatch.setitem(sys.modules, "ladybug", SimpleNamespace(Database=database))
+
 
 @pytest.mark.unit
 class TestLadybugOrSkip:
-  def test_an_engine_that_loads_is_returned(self, monkeypatch):
+  @pytest.mark.parametrize("platform", ["win32", "linux"])
+  def test_an_engine_that_loads_is_returned(self, monkeypatch, platform):
     closed: list[str] = []
     engine = SimpleNamespace(
       Database=lambda path: SimpleNamespace(close=lambda: closed.append(path))
     )
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setitem(sys.modules, "ladybug", engine)
     assert ladybug_or_skip() is engine
     assert closed == [":memory:"]
 
-  @pytest.mark.parametrize("error", [ImportError, OSError, RuntimeError])
-  def test_an_engine_that_does_not_load_skips(self, monkeypatch, error):
-    def database(path):
-      raise error("the extension did not load")
-
-    monkeypatch.setitem(sys.modules, "ladybug", SimpleNamespace(Database=database))
+  @pytest.mark.parametrize("error", LOAD_ERRORS)
+  def test_on_windows_an_engine_that_does_not_load_skips(self, monkeypatch, error):
+    monkeypatch.setattr(sys, "platform", "win32")
+    _engine_that_does_not_load(monkeypatch, error)
     with pytest.raises(pytest.skip.Exception) as skipped:
       ladybug_or_skip()
     reason = str(skipped.value)
     assert "OpenSSL 3 DLLs" in reason and "LadybugDB/ladybug#1738" in reason
     assert "the extension did not load" in reason
+
+  @pytest.mark.parametrize("error", LOAD_ERRORS)
+  def test_on_linux_an_engine_that_does_not_load_raises(self, monkeypatch, error):
+    monkeypatch.setattr(sys, "platform", "linux")
+    _engine_that_does_not_load(monkeypatch, error)
+    # A skip is caught too, so that skipping here fails this test.
+    with pytest.raises(BaseException) as raised:
+      ladybug_or_skip()
+    assert raised.type is error
+
+  def test_on_linux_a_missing_package_skips(self, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "ladybug", None)  # makes the import fail
+    with pytest.raises(pytest.skip.Exception, match="could not import 'ladybug'"):
+      ladybug_or_skip()
