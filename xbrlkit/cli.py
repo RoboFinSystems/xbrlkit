@@ -374,6 +374,8 @@ def _cmd_cache(args: argparse.Namespace) -> int:
   from .parse import cache as schema_cache
 
   config = _config_from_args(args)
+  if args.cache_command == "taxonomy":
+    return _cmd_cache_taxonomy(args, config)
   cache_dir = Path(args.cache_dir) if args.cache_dir else config.arelle_cache_dir
 
   if args.cache_command == "status":
@@ -423,6 +425,34 @@ def _cmd_cache(args: argparse.Namespace) -> int:
     return 1 if report.failed and not report.loaded else 0
 
   raise ValueError(f"unknown cache command: {args.cache_command}")
+
+
+def _cmd_cache_taxonomy(args: argparse.Namespace, config: Config) -> int:
+  from .parse import taxonomy_cache
+
+  if args.taxonomy_command == "add":
+    report = taxonomy_cache.add(args.zip, config=config)
+    print(f"{report.archive.name}: SHA-256 matches; cache {report.directory}")
+    for taxonomy in report.added:
+      print(f"added    {taxonomy.title}")
+    for taxonomy in report.present:
+      print(f"present  {taxonomy.title}")
+    return 0
+
+  if args.taxonomy_command == "list":
+    taxonomies = taxonomy_cache.registered()
+    print(f"cache: {taxonomy_cache.cache_root(config)}")
+    for taxonomy in taxonomies:
+      state = "cached" if taxonomy_cache.is_cached(taxonomy, config) else "not cached"
+      print(f"{state:<11}{taxonomy.title}  ({', '.join(taxonomy.schema_refs)})")
+    for archive in dict.fromkeys(t.archive for t in taxonomies):
+      print(f'archive "{archive.name}"')
+      print(f"  download: {archive.url}")
+      print(f"  page:     {archive.page}")
+      print(f"  SHA-256:  {archive.sha256}")
+    return 0
+
+  raise ValueError(f"unknown cache taxonomy command: {args.taxonomy_command}")
 
 
 MCP_EXTRA_HINT = (
@@ -740,7 +770,7 @@ def build_parser() -> argparse.ArgumentParser:
 
   c = sub.add_parser(
     "cache",
-    help="The Arelle schema cache: status | download | extract | bundle.",
+    help="The caches: status | download | extract | bundle | taxonomy.",
   )
   cache_common = argparse.ArgumentParser(add_help=False)
   cache_common.add_argument(
@@ -771,6 +801,18 @@ def build_parser() -> argparse.ArgumentParser:
   bd.add_argument("--out", required=True, help="Output tar.gz path.")
   bd.add_argument(
     "--host", action="append", help="Only these hosts (repeatable; default: all)."
+  )
+  tx = cache_sub.add_parser(
+    "taxonomy",
+    help="Registered taxonomies (NSE financial results): add | list.",
+  )
+  tx_sub = tx.add_subparsers(dest="taxonomy_command", required=True)
+  ta = tx_sub.add_parser(
+    "add", help="Cache a downloaded taxonomy archive, matched by its SHA-256."
+  )
+  ta.add_argument("zip", help="The zip as downloaded.")
+  tx_sub.add_parser(
+    "list", help="The registered taxonomies, whether each is cached, and where from."
   )
   c.set_defaults(func=_cmd_cache)
 
