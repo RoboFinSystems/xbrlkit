@@ -6,6 +6,10 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    # Version updates wait a week after a release, so a compromised publish is
+    # usually caught upstream before it reaches a PR. Security updates skip it.
+    cooldown:
+      default-days: 7
     labels:
       - 'dependencies'
     # This is a published library with open `>=` constraints and no committed
@@ -25,6 +29,8 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    cooldown:
+      default-days: 7
     labels:
       - 'dependencies'
     groups:
