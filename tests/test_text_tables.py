@@ -326,7 +326,7 @@ class TestHtmlTablesToMarkdown:
 
     # Leaving the block terminates the worker, including one still looping.
     with multiprocessing.get_context("spawn").Pool(1) as pool:
-      result = pool.apply_async(html_tables_to_markdown, (html,)).get(timeout=60)
+      result = pool.apply_async(html_tables_to_markdown, (html,)).get(timeout=10)
     assert "before" in result and "cell" in result
 
   def test_nested_tables(self):
