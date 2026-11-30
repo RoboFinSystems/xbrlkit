@@ -9,7 +9,10 @@ Two steps, one contract:
 - :func:`to_xbrl_model` walks that ``ModelXbrl`` into a single-filing
   :class:`xbrlkit.model.XbrlModel`.
 
-:func:`close` releases the controller when done. A host with its own Arelle
+:func:`close` releases the controller when done. A results filing that names a
+registered taxonomy by bare file name gets its packages from
+:func:`registry_packages` (:mod:`xbrlkit.parse.taxonomy_resolver`), which
+raises :class:`TaxonomyError` when it cannot. A host with its own Arelle
 controller calls :func:`configure_webcache` to put the same cache policy on
 it and :func:`register_sec_transforms` to get the SEC inline-XBRL transforms
 this package vendors. The cache itself — seeding from a bundle, filling from
@@ -32,6 +35,8 @@ if TYPE_CHECKING:
     load_state,
     register_sec_transforms,
   )
+  from xbrlkit.parse.taxonomy_cache import TaxonomyError
+  from xbrlkit.parse.taxonomy_resolver import registry_packages
   from xbrlkit.parse.to_model import to_xbrl_model
 
 # Loaded on first use (PEP 562), not on import. `xbrlkit.parse.ids` is imported
@@ -46,6 +51,8 @@ _LAZY: dict[str, str] = {
   "load_model": "xbrlkit.parse.arelle_load",
   "load_state": "xbrlkit.parse.arelle_load",
   "register_sec_transforms": "xbrlkit.parse.arelle_load",
+  "TaxonomyError": "xbrlkit.parse.taxonomy_cache",
+  "registry_packages": "xbrlkit.parse.taxonomy_resolver",
   "to_xbrl_model": "xbrlkit.parse.to_model",
 }
 
@@ -62,10 +69,12 @@ def __getattr__(name: str) -> Any:
 __all__ = [
   "DtsResolutionError",
   "LoadState",
+  "TaxonomyError",
   "close",
   "configure_webcache",
   "load_model",
   "load_state",
   "register_sec_transforms",
+  "registry_packages",
   "to_xbrl_model",
 ]
