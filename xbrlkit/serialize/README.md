@@ -109,6 +109,12 @@ build_lbug(tables, Path("out/mmm.lbdb"))  # CREATE TABLE … + COPY FROM, one fi
 write_icebug(tables, Path("out/mmm.icebug"))  # icebug-disk: parquet CSR + schema.cypher
 ```
 
+On Windows the LadybugDB wheel needs the OpenSSL 3 DLLs (`libssl-3-x64.dll`,
+`libcrypto-3-x64.dll`) and does not bundle them
+([#1738](https://github.com/LadybugDB/ladybug/issues/1738)). A folder on `PATH`
+is not enough: register it with `os.add_dll_directory` before `ladybug` is
+imported.
+
 ### Two containers, one set of rows
 
 **The `.lbdb` is the graph to build and query.** It is LadybugDB's own storage:
@@ -129,7 +135,8 @@ them. LadybugDB's own `EXPORT DATABASE` writes the same layout from 0.21 on.
 import ladybug
 
 conn = ladybug.Connection(ladybug.Database(":memory:"))
-for statement in Path("out/mmm.icebug/schema.cypher").read_text().split(";\n"):
+schema = Path("out/mmm.icebug/schema.cypher").read_text(encoding="utf-8")
+for statement in schema.split(";\n"):
   if statement.strip():
     conn.execute(statement)
 conn.execute("MATCH (f:Fact)-[:FACT_HAS_ELEMENT]->(e:Element) RETURN e.qname, count(f)")
