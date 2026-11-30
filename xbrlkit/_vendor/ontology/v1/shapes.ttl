@@ -6,20 +6,26 @@
 @prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
 
 #################################################################
-# RoboSystems RDF Ontology v1 — SHACL shapes.
+# SHACL shapes for the rs: vocabulary outside a holon: a framework
+# package (frameworks/**/taxonomy.jsonld) and the JSON-LD xbrlkit's
+# serializer writes. Terms are declared in ontology.ttl.
 #
-# Authority: this file is the canonical SHACL shape set for RDF Ontology
-# v1 (paired with ``ontology.ttl`` for the class/property declarations).
-# Positive shapes assert the canonical instance/arc shape; NEGATIVE
-# shapes turn the three retired dialects (XBRL context syntax, the
-# reified arc* dialect, the direct-predicate relationship dialect)
-# into hard validation failures so drift cannot recur.
+# Positive shapes say what a fact, a dimension and an arc carry.
+# Negative shapes reject the three retired ways of writing a
+# relationship (XBRL context syntax, the arcFrom/arcTo dialect, a
+# direct predicate between two elements).
+#
+# One file, two homes: robosystems frameworks/ontology/v1/shapes.ttl
+# is the source; xbrlkit _vendor/ontology/v1/shapes.ttl is a verbatim
+# copy. Edit the source and copy it across. A holon has its own,
+# fuller shapes, one file per named graph, in xbrlkit/holon/shapes/.
 #################################################################
 
-# ── Positive: a Fact references its aspects directly (no context) ──
+# -- Positive: a Fact references its aspects directly (no context) --
 # A numeric fact carries rs:unit + rs:numericValue; a non-numeric (text /
-# textBlock) fact carries rs:stringValue and no unit. Both are Facts; the value
-# predicate distinguishes them (rs:factType records which).
+# textBlock) fact carries rs:stringValue and no unit. Both are Facts; the
+# value predicate distinguishes them (rs:factType records which). No package
+# carries facts today; the holon's rs:Fact shape is in xbrlkit.
 rs:FactShape a sh:NodeShape ;
   sh:targetClass rs:Fact ;
   sh:property [
@@ -39,7 +45,7 @@ rs:FactShape a sh:NodeShape ;
   sh:property [
     sh:path rs:factType ; sh:maxCount 1 ] .
 
-# ── Positive: a Dimension carries its axis (+ explicit member or typed value) ──
+# -- Positive: a Dimension carries its axis (+ explicit member or typed value) --
 rs:DimensionShape a sh:NodeShape ;
   sh:targetClass rs:Dimension ;
   sh:property [
