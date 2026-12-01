@@ -83,6 +83,15 @@ class Config:
       os.environ.get("XBRLKIT_ARELLE_OFFLINE", "").lower() in ("1", "true", "yes")
     )
   )
+  # Whether a load may download a registered taxonomy archive that is not
+  # cached (:mod:`xbrlkit.parse.taxonomy_cache`). Off unless turned on: by
+  # default the user downloads it and runs ``xbrlkit cache taxonomy add``.
+  # ``arelle_offline`` overrides it.
+  taxonomy_fetch: bool = field(
+    default_factory=lambda: (
+      os.environ.get("XBRLKIT_TAXONOMY_FETCH", "").lower() in ("1", "true", "yes")
+    )
+  )
   # Where a filing's published representations live — the RoboSystems public
   # data CDN, which writes every processed SEC filing as a holon, a TAVI model
   # and the document as filed, under ``{year}/{cik}/{accession}/``, with a
