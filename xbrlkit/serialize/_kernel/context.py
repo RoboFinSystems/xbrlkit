@@ -92,8 +92,7 @@ CANONICAL_CONTEXT: dict = {
   "rs": RS_VOCAB,
   # Concept attributes — XBRL vocabulary where XBRL defines the attribute
   # (balance, periodType), rs: for our denormalized booleans/axes that XBRL
-  # has no predicate for (monetary, abstract, elementType, classification …).
-  "classification": {"@id": f"{RS_VOCAB}classification"},
+  # has no predicate for (monetary, abstract, elementType …).
   "statementContext": {"@id": f"{RS_VOCAB}statementContext"},
   "derivationRole": {"@id": f"{RS_VOCAB}derivationRole"},
   "balance": {"@id": "xbrli:balance"},
@@ -267,10 +266,8 @@ CANONICAL_CONTEXT: dict = {
   # (drules), rule/trait/style metadata, and structure annotations; none are
   # the retired structural-arc dialect.
   "category": {"@id": f"{RS_VOCAB}category"},
-  "classifiedAs": {"@id": f"{RS_VOCAB}classifiedAs", "@type": "@id"},
   "deprecated": {"@id": f"{RS_VOCAB}deprecated", "@type": "xsd:boolean"},
   "replacedBy": {"@id": f"{RS_VOCAB}replacedBy", "@type": "@id"},
-  "orphan2026": {"@id": f"{RS_VOCAB}orphan2026", "@type": "xsd:boolean"},
   "identifier": {"@id": f"{RS_VOCAB}identifier"},
   "secType": {"@id": f"{RS_VOCAB}secType"},
   "hasTrait": {"@id": f"{RS_VOCAB}hasTrait", "@type": "@id"},
@@ -285,28 +282,12 @@ CANONICAL_CONTEXT: dict = {
     "@id": f"{RS_VOCAB}conceptArrangementPatternRequiresConcept",
     "@type": "@id",
   },
-  "disclosureRequiresHypercube": {
-    "@id": f"{RS_VOCAB}disclosureRequiresHypercube",
-    "@type": "@id",
-  },
-  "disclosureRequiresConcept": {
-    "@id": f"{RS_VOCAB}disclosureRequiresConcept",
-    "@type": "@id",
-  },
-  "disclosureEquivalentTextblock": {
-    "@id": f"{RS_VOCAB}disclosureEquivalentTextblock",
-    "@type": "@id",
-  },
   "financialReportRequiresDisclosure": {
     "@id": f"{RS_VOCAB}financialReportRequiresDisclosure",
     "@type": "@id",
   },
   "financialReportPossibleDisclosure": {
     "@id": f"{RS_VOCAB}financialReportPossibleDisclosure",
-    "@type": "@id",
-  },
-  "disclosureAllowedAlternativeDisclosure": {
-    "@id": f"{RS_VOCAB}disclosureAllowedAlternativeDisclosure",
     "@type": "@id",
   },
   "reportingStyleComposesDisclosure": {

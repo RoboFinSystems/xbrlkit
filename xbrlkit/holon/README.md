@@ -202,10 +202,8 @@ What no single graph can show, checked over their union:
   `#boundary` arc to an undescribed element is caught);
 - a fact's `prov:wasDerivedFrom` is a contribution `#lineage` describes, and a
   contribution substantiates a fact `#scene` describes;
-- none of the retired ways of writing a report appears anywhere:
-  `xbrli:contextRef` (a fact carries its period, entity and unit directly),
-  `rs:arcFrom` / `rs:arcTo`, or a direct predicate between two elements
-  (`rs:summationOf`, `rs:parent`, `rs:generalOf`, `rs:dimensionOf`).
+- no fact carries `xbrli:contextRef`: a fact carries its period, entity and
+  unit directly.
 
 ## Two checks, two layers
 
