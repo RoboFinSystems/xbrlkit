@@ -314,12 +314,3 @@ CANONICAL_CONTEXT: dict = {
   "targetKind": {"@id": f"{RS_VOCAB}targetKind"},
   "targetRef": {"@id": f"{RS_VOCAB}targetRef"},
 }
-
-
-def context_document() -> dict:
-  """Return a JSON-LD document with only the context (for seeds/context.jsonld).
-
-  Consumers that import the context via a URL reference can point to this
-  file. Sidecar artifact for discoverability.
-  """
-  return {"@context": CANONICAL_CONTEXT}
