@@ -24,8 +24,8 @@ Shape:
 
 Validation is decoupled from serialization: ``shacl_report`` (non-raising,
 structured) / ``validate_graph`` (raising) run SHACL over the built graph
-against the vendored ``_vendor/ontology/v1/shapes.ttl``, xbrlkit's copy of the
-RoboSystems shapes (it adds a ``DimensionShape``). Only the test suite runs
+against the vendored ``_vendor/ontology/v1/shapes.ttl``, a verbatim copy of
+RoboSystems' ``frameworks/ontology/v1/shapes.ttl``. Only the test suite runs
 them, as a drift guard; serialization itself never blocks.
 """
 
