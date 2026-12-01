@@ -416,7 +416,8 @@ class TestNotCached:
     assert "filing.xml needs" in message
     assert "NSE financial results, NBFC, 2020-03-31" in message
     assert mini.archive.url in message and PAGE in message
-    assert "xbrlkit cache taxonomy add <zip>" in message
+    assert "\n  xbrlkit cache taxonomy add <zip>" in message
+    assert "\n  uvx xbrlkit cache taxonomy add <zip>" in message
     assert str(taxonomy_cache.cache_root(Config())) in message
     assert "offline" not in message
 

@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING
 from zipfile import BadZipFile, ZipFile
 
-from xbrlkit.config import CONFIG, Config
+from xbrlkit.config import CONFIG, DEFAULT_USER_AGENT, Config
 from xbrlkit.parse import nse_registry
 from xbrlkit.parse.nse_registry import Archive, Taxonomy
 
@@ -102,7 +102,10 @@ def fetch(
   wanted = [t for t in registered(taxonomies) if t.archive == archive]
   with _incoming(config) as incoming:
     copy = incoming / "archive.zip"
-    request = urllib.request.Request(archive.url, headers=config.headers)
+    # Never ``config.headers``: that is the identity a user declared for the SEC.
+    request = urllib.request.Request(
+      archive.url, headers={"User-Agent": DEFAULT_USER_AGENT}
+    )
     try:
       with urllib.request.urlopen(request, timeout=config.request_timeout) as response:
         digest = _save(response, copy)

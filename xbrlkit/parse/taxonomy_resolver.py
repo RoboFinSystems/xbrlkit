@@ -307,8 +307,9 @@ def not_cached_message(taxonomy: Taxonomy, filing: str, config: Config) -> str:
   return (
     f'{filing} needs the taxonomy "{taxonomy.title}", which is not in the xbrlkit '
     f'cache. Download NSE\'s "{archive.name}" zip from {archive.url} (listed on '
-    f"{archive.page}), then run:\n\n  {ADD_COMMAND} <zip>\n\nwith <zip> the path "
-    "of the downloaded file, and load the filing again. The cache is "
+    f"{archive.page}), then run:\n\n  {ADD_COMMAND} <zip>\n\nor, where xbrlkit "
+    f"runs through uvx and is not installed:\n\n  uvx {ADD_COMMAND} <zip>\n\nwith "
+    "<zip> the path of the downloaded file, and load the filing again. The cache is "
     f"{taxonomy_cache.cache_root(config)}; XBRL_HOLON_CACHE_DIR moves it, and the "
     f"command and the load must see the same value.{offline}"
   )

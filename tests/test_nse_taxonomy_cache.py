@@ -9,12 +9,13 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.nse_mini import MiniArchive, mini_archive, zip_bytes
 from xbrlkit.cli import main
-from xbrlkit.config import Config
+from xbrlkit.config import DEFAULT_USER_AGENT, Config
 from xbrlkit.parse import nse_registry, taxonomy_cache
 from xbrlkit.parse.taxonomy_cache import TaxonomyError
 
@@ -169,6 +170,22 @@ class TestFetch:
 
     assert len(report.added) == 3
     assert all(taxonomy_cache.is_cached(t, Config()) for t in mini.taxonomies)
+
+  def test_never_sends_the_identity_declared_for_the_sec(
+    self, mini: MiniArchive, cache_home: Path, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    sent: list[str | None] = []
+    urlopen = taxonomy_cache.urllib.request.urlopen
+
+    def record(request: Any, *args: Any, **kwargs: Any) -> Any:
+      sent.append(request.get_header("User-agent"))
+      return urlopen(request, *args, **kwargs)
+
+    monkeypatch.setattr(taxonomy_cache.urllib.request, "urlopen", record)
+
+    taxonomy_cache.fetch(mini.archive, config=Config(user_agent="Ada ada@example.com"))
+
+    assert sent == [DEFAULT_USER_AGENT]
 
   def test_refuses_a_changed_archive(self, mini: MiniArchive, cache_home: Path) -> None:
     mini.path.write_bytes(zip_bytes({"other": "content"}))
