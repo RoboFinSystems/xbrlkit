@@ -2,7 +2,7 @@
 
 A holon the writer produces must conform, and each rule has a document that
 breaks it: something missing, something in the wrong graph, a reference
-nothing answers, a retired way of writing a relationship.
+nothing answers, XBRL context syntax.
 """
 
 from __future__ import annotations
@@ -301,7 +301,7 @@ def test_a_block_naming_a_structure_nothing_describes_fails_the_dataset(
   assert "information block's structure" in _messages(result, DATASET)
 
 
-def test_a_retired_dialect_fails_the_dataset(holon: dict[str, Any]) -> None:
+def test_xbrl_context_syntax_fails_the_dataset(holon: dict[str, Any]) -> None:
   doc = copy.deepcopy(holon)
   fact = _typed(_graph(doc, "scene"), "rs:Fact")[0]
   fact["http://www.xbrl.org/2003/instance#contextRef"] = "c1"

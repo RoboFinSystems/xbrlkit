@@ -596,8 +596,7 @@ def shacl_report(g: Graph) -> ShaclResult:
   Non-raising — produces an outcome the caller can log (e.g. onto
   ``Report.metadata``) or escalate. Checks the positive instance shapes
   (a Fact has element/period; an Association has from/to/associationType)
-  and the negative shapes that ban the retired dialects (``xbrli:contextRef``,
-  ``arcFrom``, direct ``summationOf``).
+  and the negative shape that bans XBRL context syntax (``xbrli:contextRef``).
   """
   shapes = _shapes_graph()
   if shapes is None:
