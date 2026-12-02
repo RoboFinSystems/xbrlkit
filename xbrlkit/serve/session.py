@@ -649,6 +649,15 @@ class FilingSession:
       # is how a report published as an artifact — a holon or a TAVI on a CDN —
       # is opened by its URL rather than downloaded first.
       return self._load_json(self._fetch(url), url)
+    if suffix == ".xml":
+      # A results filing names its taxonomy by bare file name, which the
+      # registry resolves only for a filing on disk: such a filing is fetched
+      # and loaded as a local one would be.
+      copy = self._fetch(url, into=Path(tempfile.mkdtemp(prefix="url-", dir=self._tmp)))
+      if _names_a_registered_taxonomy(copy):
+        model = self._parse(copy, accession=accession, filing=None, entity=None)
+        model.filing.report_uri = url
+        return self._finish(accession, url, model, None, None)
     try:
       model = self._parse(url, accession=accession, filing=None, entity=None)
     except NoXbrlFound:
@@ -1799,6 +1808,18 @@ def _registry_resolution(
       yield resolved
   except TaxonomyError as exc:
     raise SourceError(str(exc)) from exc
+
+
+def _names_a_registered_taxonomy(path: Path) -> bool:
+  """Whether the registry resolver takes ``path`` — to load it, or to refuse
+  it with a message a URL load must give too."""
+  from xbrlkit.parse import TaxonomyError
+  from xbrlkit.parse.taxonomy_resolver import select
+
+  try:
+    return select(path) is not None
+  except TaxonomyError:
+    return True
 
 
 def _taxonomy_packages(target: Path | str) -> list[Path]:

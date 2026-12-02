@@ -4,8 +4,12 @@ through, and the CLI build. Offline, with made-up taxonomies
 
 from __future__ import annotations
 
+import http.server
 import json
+import socketserver
+import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -214,3 +218,165 @@ class TestCliBuild:
       self._build(tmp_path)
 
     assert not (tmp_path / "out").exists()
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[tuple[Path, str]]:
+  """A folder served over HTTP on this machine, and its base URL."""
+  folder = tmp_path / "site"
+  folder.mkdir()
+  handler = partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
+  with socketserver.TCPServer(("127.0.0.1", 0), handler) as httpd:
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+      yield folder, f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+      httpd.shutdown()
+
+
+class TestSessionByUrl:
+  """A filing loaded by URL goes through the same resolver as a local one."""
+
+  @pytest.mark.parametrize(
+    ("schema_ref", "date", "concept"),
+    [
+      (INDAS_2017, "2018-03-31", "FinanceCosts2018"),
+      (INDAS_2020, "2020-03-31", "IndAsOnly"),
+      (NBFC_2020, "2020-03-31", "NbfcOnly"),
+    ],
+  )
+  def test_loads_a_filing_from_the_cache(
+    self,
+    cached: MiniArchive,
+    session: FilingSession,
+    site: tuple[Path, str],
+    schema_ref: str,
+    date: str,
+    concept: str,
+  ) -> None:
+    folder, base = site
+    _write(folder, filing(schema_ref, date, ("Revenue", concept)))
+    url = f"{base}/filing.xml"
+
+    loaded = session.load(url)
+
+    assert _concepts_of_facts(loaded.model.facts) == sorted(["Revenue", concept])
+    assert loaded.missing_taxonomy is None
+    assert loaded.read_from == {"kind": "url", "url": url}
+    assert loaded.model.filing.report_uri == url
+    assert [p.name for p in folder.iterdir()] == ["filing.xml"]
+
+  def test_the_first_load_says_what_to_do(
+    self, mini: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    folder, base = site
+    _write(folder, filing(INDAS_2020, "2020-03-31"))
+
+    with pytest.raises(SourceError) as excinfo:
+      session.load(f"{base}/filing.xml")
+
+    message = str(excinfo.value)
+    assert "Ind AS, 2020-03-31" in message
+    assert mini.archive.url in message and mini.archive.page in message
+    assert "xbrlkit cache taxonomy add <zip>" in message
+    taxonomy_cache.add(mini.path, config=session.config)
+    assert session.load(f"{base}/filing.xml").model.facts
+
+  def test_a_refused_selection_is_a_source_error(
+    self, cached: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    folder, base = site
+    _write(folder, filing("in-bse-fin-2019-03-31.xsd", "2019-03-31"))
+
+    with pytest.raises(SourceError, match="no registered taxonomy"):
+      session.load(f"{base}/filing.xml")
+
+  def test_a_package_keeps_its_own_packages(
+    self,
+    mini: MiniArchive,
+    session: FilingSession,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+  ) -> None:
+    """A results filing in a taxonomy package fetched by URL, with nothing
+    cached: the package goes to the resolver, which passes it through."""
+    import xbrlkit.parse as parse_package
+
+    seen: list[tuple[list[Any], taxonomy_resolver.Resolution]] = []
+    real = taxonomy_resolver.registry_packages
+
+    @contextmanager
+    def spy(
+      target: Any, *, packages: Any = (), **kwargs: Any
+    ) -> Iterator[taxonomy_resolver.Resolution]:
+      with real(target, packages=packages, **kwargs) as resolved:
+        seen.append((list(packages), resolved))
+        yield resolved
+
+    monkeypatch.setattr(parse_package, "registry_packages", spy, raising=False)
+    folder, base = site
+    members: dict[str, str] = {
+      "pkg/META-INF/taxonomyPackage.xml": (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<tp:taxonomyPackage xml:lang="en" '
+        'xmlns:tp="http://xbrl.org/2016/taxonomy-package">\n'
+        "  <tp:identifier>urn:example:mine</tp:identifier>\n"
+        "  <tp:name>Mine</tp:name>\n"
+        "  <tp:version>1</tp:version>\n"
+        "</tp:taxonomyPackage>\n"
+      ),
+      "pkg/reports/filing.xml": filing(INDAS_2020, "2020-03-31"),
+    }
+    for relative, content in taxonomy_files(mini.taxonomy("indas-2020-03-31")).items():
+      members[f"pkg/reports/{relative}"] = content
+    with ZipFile(folder / "filing.zip", "w") as zf:
+      for name, content in members.items():
+        zf.writestr(name, content)
+
+    loaded = session.load(f"{base}/filing.zip")
+
+    assert _concepts_of_facts(loaded.model.facts) == ["Revenue"]
+    [(packages, resolved)] = seen
+    assert [Path(p).name for p in packages] == ["filing.zip"]
+    assert resolved.packages == packages
+    assert resolved.taxonomy is None
+
+  @pytest.mark.parametrize(
+    "text",
+    [
+      # Someone else's taxonomy under a relative name.
+      filing("acme-2025.xsd", "2020-03-31").replace(
+        "http://www.bseindia.com/xbrl/fin/", "http://acme.example/"
+      ),
+      # An absolute schemaRef is Arelle's to resolve.
+      filing(f"https://example.invalid/{INDAS_2020}", "2020-03-31"),
+    ],
+  )
+  def test_any_other_filing_is_still_loaded_from_its_url(
+    self,
+    cached: MiniArchive,
+    session: FilingSession,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+  ) -> None:
+    """Arelle is handed the URL, as before: relative references in such a
+    filing are resolved against where it was published."""
+    targets: list[Any] = []
+
+    class Stop(Exception):
+      pass
+
+    def parse(target: Any, **kwargs: Any) -> Any:
+      targets.append(target)
+      raise Stop
+
+    monkeypatch.setattr(session, "_parse", parse)
+    folder, base = site
+    _write(folder, text)
+    url = f"{base}/filing.xml"
+
+    with pytest.raises(Stop):
+      session.load(url)
+
+    assert targets == [url]
