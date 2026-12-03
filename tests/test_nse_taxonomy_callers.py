@@ -545,3 +545,37 @@ class TestSessionByUrl:
         held.close()
 
     assert seen == [DEFAULT_USER_AGENT]
+
+  def test_a_host_that_never_answers_is_given_up_on_early(
+    self, session: FilingSession, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    """A host that accepts the connection and says nothing, as NSE's does to a
+    scripted request: the fetch waits its own short timeout, not the minute a
+    download is given, before the URL is Arelle's to load."""
+    import socket
+    import time
+
+    from xbrlkit.serve import session as session_module
+
+    assert session_module._RESOLVER_FETCH_TIMEOUT <= 15
+    monkeypatch.setattr(session_module, "_RESOLVER_FETCH_TIMEOUT", 0.5)
+    waited: list[float] = []
+
+    class Stop(Exception):
+      pass
+
+    def parse(target: Any, **kwargs: Any) -> Any:
+      waited.append(time.monotonic() - started)
+      raise Stop
+
+    monkeypatch.setattr(session, "_parse", parse)
+    with socket.socket() as silent:
+      silent.bind(("127.0.0.1", 0))
+      silent.listen()
+      url = f"http://127.0.0.1:{silent.getsockname()[1]}/filing.xml"
+      started = time.monotonic()
+      with pytest.raises(Stop):
+        session.load(url)
+
+    assert len(waited) == 1 and waited[0] < 10
+    assert not list(session._tmp.glob("url-*"))
