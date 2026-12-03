@@ -3,7 +3,8 @@
 An Indian exchange results filing names its schema by a bare file name, which
 resolves to a file beside the filing that is not there. Arelle loads such a
 filing with every fact undefined and raises nothing. :func:`registry_packages`
-reads the filing's ``schemaRef``, picks the one registered taxonomy
+reads the filing's ``schemaRef`` (and, for a name several families share, the
+namespace the filing declares), picks the one registered taxonomy
 (:mod:`xbrlkit.parse.nse_registry`) it names, takes it from the cache
 (:mod:`xbrlkit.parse.taxonomy_cache`) and writes a taxonomy package for this one
 load::
@@ -161,29 +162,41 @@ def select(
     return None
   known = taxonomy_cache.registered(taxonomies)
   names = {name for t in known for name in t.schema_refs}
-  if not _mentions(path, [nse_registry.RESULTS_NAMESPACE_PREFIX, *names]):
+  prefixes = [
+    nse_registry.RESULTS_NAMESPACE_PREFIX,
+    nse_registry.INTEGRATED_NAMESPACE_PREFIX,
+  ]
+  if not _mentions(path, [*prefixes, *names]):
     return None
   read = _read_filing(path)
   if read is None:
     return None
-  refs, results_filing = read
+  refs, declared = read
+  results_filing = any(ns.startswith(tuple(prefixes)) for ns in declared)
   relative = [ref for ref in refs if _is_relative(ref)]
   # A schema already beside the filing is a setup made by hand, and it wins.
   if not relative or any((path.parent / ref).exists() for ref in relative):
     return None
-  matched = [
+  named = [
     t for t in known if any(PurePosixPath(r).name in t.schema_refs for r in relative)
   ]
-  if not matched and not results_filing:
+  # A name several families share selects the one whose namespace the filing
+  # declares.
+  matched = [t for t in named if t.namespace is None or t.namespace in declared]
+  if not named and not results_filing:
     return None
   if len(matched) > 1:
     raise TaxonomyError(
       f"{path.name} names more than one registered taxonomy in its schemaRef "
-      f"({', '.join(relative)}): {'; '.join(t.title for t in matched)}. A load uses "
-      "one taxonomy, so none is chosen."
+      f"({', '.join(relative)}) and namespaces: "
+      f"{'; '.join(t.title for t in matched)}. A load uses one taxonomy, so none "
+      "is chosen."
     )
   if not matched:
     listed = "; ".join(f"{t.title} ({', '.join(t.schema_refs)})" for t in known)
+    family = [ns for ns in declared if ns.startswith(prefixes[1])]
+    shown = f" and namespace ({', '.join(family)})" if family else ""
+    pages = ", ".join(dict.fromkeys(t.archive.page for t in known))
     if origin is None:
       where = "put that taxonomy's files beside the filing."
     else:
@@ -195,8 +208,10 @@ def select(
       )
     raise TaxonomyError(
       f"{path.name} is a financial results filing whose schemaRef "
-      f"({', '.join(relative)}) matches no registered taxonomy. Registered: "
-      f"{listed}. To load it with your own copy of its taxonomy, {where}"
+      f"({', '.join(relative)}){shown} matches no registered taxonomy. "
+      f"Registered: {listed}. A registered taxonomy's zip, listed on "
+      f"{pages}, is added with: {ADD_COMMAND} <zip>. To load it with your own "
+      f"copy of its taxonomy, {where}"
     )
   [taxonomy] = matched
   chosen = tuple(r for r in relative if PurePosixPath(r).name in taxonomy.schema_refs)
@@ -273,23 +288,23 @@ def _mentions(path: Path, needles: Sequence[str]) -> bool:
   return any(needle.encode("utf-8") in data for needle in needles)
 
 
-def _read_filing(path: Path) -> tuple[list[str], bool] | None:
-  """The filing's ``schemaRef`` targets, and whether it declares a results
-  taxonomy namespace. ``None`` for a file that is not well-formed XML."""
+def _read_filing(path: Path) -> tuple[list[str], set[str]] | None:
+  """The filing's ``schemaRef`` targets, and the namespaces it declares.
+  ``None`` for a file that is not well-formed XML."""
   refs: list[str] = []
-  results_filing = False
+  declared: set[str] = set()
   try:
     for event, item in ElementTree.iterparse(path, events=("start-ns", "start")):
       if event == "start-ns":
         _, uri = item
-        results_filing |= uri.startswith(nse_registry.RESULTS_NAMESPACE_PREFIX)
+        declared.add(uri)
       elif item.tag == _SCHEMA_REF:
         ref = item.get(_HREF, "").split("#", 1)[0].strip()
         if ref:
           refs.append(ref)
   except (OSError, ElementTree.ParseError):
     return None
-  return refs, results_filing
+  return refs, declared
 
 
 def _obtain(
@@ -345,16 +360,34 @@ def _catalog_rows(
   base = os.path.abspath(filing)
   if "%" in base:
     base = unquote(base)
+  # Arelle reads the entry point as if it were in the filing's folder, so every
+  # path is taken from the entry point's own folder in the cache: its siblings
+  # land beside the filing, and ``../core/x`` above it.
+  home = posixpath.dirname(selection.taxonomy.entry)
   rows: dict[str, str] = {}
   for ref in selection.refs:
     entry = os.path.normpath(os.path.join(os.path.dirname(base), ref))
     rows[entry] = str(cached / selection.taxonomy.entry)
     folder = os.path.dirname(entry)
     for relative in files:
-      rows[os.path.normpath(os.path.join(folder, relative))] = str(cached / relative)
+      reached = _from(home, relative)
+      rows[os.path.normpath(os.path.join(folder, reached))] = str(cached / relative)
     for relative in bare:
-      rows[os.path.normpath(os.path.join(folder, relative))] = INSTANCE_SCHEMA_URL
+      reached = _from(home, relative)
+      rows[os.path.normpath(os.path.join(folder, reached))] = INSTANCE_SCHEMA_URL
   return rows
+
+
+def _from(home: str, relative: str) -> str:
+  """``relative``, a path inside the taxonomy folder, as reached from ``home``,
+  a folder in it: ``_from("A", "A/x") == "x"``, ``_from("A", "core/x") ==
+  "../core/x"``."""
+  start = PurePosixPath(home).parts
+  parts = PurePosixPath(relative).parts
+  common = 0
+  while common < min(len(start), len(parts) - 1) and start[common] == parts[common]:
+    common += 1
+  return "/".join([".."] * (len(start) - common) + list(parts[common:]))
 
 
 def _write_package(work: Path, taxonomy: Taxonomy, rows: dict[str, str]) -> Path:

@@ -40,7 +40,7 @@ def _a_string_concept(folder: Path, files: list[str]) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize(
-  ("taxonomy", "schema_ref"), NAMES, ids=[name for _, name in NAMES]
+  ("taxonomy", "schema_ref"), NAMES, ids=[f"{t.key}:{name}" for t, name in NAMES]
 )
 def test_a_synthetic_filing_loads(
   taxonomy: Taxonomy, schema_ref: str, tmp_path: Path
@@ -51,13 +51,15 @@ def test_a_synthetic_filing_loads(
   folder = taxonomy_cache.taxonomy_dir(taxonomy, config)
   files, _, concepts = read_taxonomy(folder, taxonomy.entry)
   namespace, name = _a_string_concept(folder, files)
+  # An in-capmkt filing names its family by declaring the entry point's namespace.
+  declared = f' xmlns:ent="{taxonomy.namespace}"' if taxonomy.namespace else ""
   report = tmp_path / "filing.xml"
   report.write_text(
     '<?xml version="1.0" encoding="utf-8"?>\n'
     '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
     'xmlns:link="http://www.xbrl.org/2003/linkbase" '
     'xmlns:xlink="http://www.w3.org/1999/xlink" '
-    f'xmlns:t="{namespace}">\n'
+    f'xmlns:t="{namespace}"{declared}>\n'
     f'<link:schemaRef xlink:type="simple" xlink:href="{schema_ref}"/>\n'
     '<xbrli:context id="d"><xbrli:entity>'
     '<xbrli:identifier scheme="http://example.invalid">1</xbrli:identifier>'

@@ -175,9 +175,12 @@ close(mx.modelManager.cntlr)
 `FilingSession` (so `view`, `serve` and the MCP server) and `xbrlkit build` do
 this already. It raises `TaxonomyError` where it cannot go on.
 
-**Selection** is by the `schemaRef`'s file name, and picks one taxonomy. A
-filing that declares a `http://www.bseindia.com/xbrl/fin/` namespace and names
-no registered one is refused, as is any filing naming two. Everything else is
+**Selection** is by the `schemaRef`'s file name, and picks one taxonomy. A name
+several families share (`in-capmkt-ent-<date>.xsd`) also needs the record's
+`namespace` declared in the filing: `http://www.sebi.gov.in/xbrl/IntegratedFinance_<family>/<date>/in-capmkt/in-capmkt-ent`.
+A filing that declares a `http://www.bseindia.com/xbrl/fin/` or
+`…/IntegratedFinance_` namespace and matches no registered record is refused, as
+is any filing matching two. Everything else is
 left alone: packages the caller gives, a package the filing sits in, a schema
 already beside the filing, an absolute `schemaRef`, a URL, other filings.
 

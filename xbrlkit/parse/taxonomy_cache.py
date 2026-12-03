@@ -182,11 +182,16 @@ def _install(
 
 
 def _extract(archive_zip: Path, taxonomy: Taxonomy, into: Path) -> None:
-  """Unzip one taxonomy's folder from its zip inside the archive."""
-  prefix = taxonomy.folder.rstrip("/") + "/"
+  """Unzip one taxonomy's folder from its zip: one inside the archive, or the
+  archive itself."""
+  prefix = taxonomy.folder.rstrip("/") + "/" if taxonomy.folder else ""
+  source = taxonomy.inner_zip or archive_zip.name
   try:
-    with ZipFile(archive_zip) as outer:
-      inner_bytes = outer.read(taxonomy.inner_zip)
+    if taxonomy.inner_zip is None:
+      inner_bytes = archive_zip.read_bytes()
+    else:
+      with ZipFile(archive_zip) as outer:
+        inner_bytes = outer.read(taxonomy.inner_zip)
     with ZipFile(io.BytesIO(inner_bytes)) as inner:
       for member in inner.infolist():
         name = member.filename.replace("\\", "/")
@@ -196,13 +201,9 @@ def _extract(archive_zip: Path, taxonomy: Taxonomy, into: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(inner.read(member))
   except (BadZipFile, KeyError) as exc:
-    raise TaxonomyError(
-      f"{taxonomy.inner_zip} could not be read from the archive: {exc}"
-    ) from exc
+    raise TaxonomyError(f"{source} could not be read from the archive: {exc}") from exc
   if not (into / taxonomy.entry).is_file():
-    raise TaxonomyError(
-      f"{taxonomy.inner_zip} holds no {taxonomy.folder}/{taxonomy.entry}."
-    )
+    raise TaxonomyError(f"{source} holds no {prefix}{taxonomy.entry}.")
 
 
 def _guarded(root: Path, relative: str) -> Path:
