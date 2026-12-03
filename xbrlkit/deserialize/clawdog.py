@@ -1,6 +1,6 @@
 """Read a ClawDog JSON-LD document into the neutral ``XbrlModel``.
 
-The importer is deliberately structural, like the holon and TAVI importers. A
+The importer is deliberately structural, like the holon and Tavi importers. A
 ClawDog document is an authored report, not an SEC filing package, so Arelle is
 not involved. The importer reads the fields the document carries and reports
 unknown or unsupported material in an ``ImportGaps`` object.

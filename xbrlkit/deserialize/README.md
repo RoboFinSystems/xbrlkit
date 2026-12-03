@@ -1,7 +1,7 @@
 # Deserialize — the importers
 
 The arrows run both ways. XBRL is the source in every other path through this
-package; these read a **ClawDog report**, a **TAVI compiled model** or a **holon** back into
+package; these read a **ClawDog report**, a **Tavi compiled model** or a **holon** back into
 [`XbrlModel`](../model.py), after which every tool in the package works over it
 unchanged.
 
@@ -22,7 +22,7 @@ converted filing someone handed you) becomes queryable with the same tools, and
 model **and** a gap report, so a round trip can be diffed without re-deriving
 the list by hand.
 
-The readers are tolerant: a TAVI fact with no concept or no readable period is
+The readers are tolerant: a Tavi fact with no concept or no readable period is
 left out and counted (`gaps.skipped_facts`), and a holon fact whose element or
 period does not resolve is counted the same way (`gaps.unresolved_references`).
 A caller that must not lose a fact passes the count it expects to
@@ -42,13 +42,13 @@ parsed one **id for id** rather than merely resembling it.
 
 ## What each format loses
 
-| | ClawDog | TAVI | holon |
+| | ClawDog | Tavi | holon |
 | --- | --- | --- | --- |
 | loses | unsupported equation operators only | the definition networks (they become cube objects), `is_hypercube_item`, the abstractness of axes and members, `decimals="INF"`, and the case of a language tag (the emitter lower-cases it, as xBRL-JSON requires) | an element no fact, network or dimension mentions; the reference linkbase; a fact's source hash |
 | keeps | entity, periods, units, concepts, references, facts, dimensions, networks, parser fidelity fields, fact provenance and calculation equations | every label role, the datatype detail, the filing's namespaces | everything else — see [`serialize/`](../serialize/README.md#the-holon) |
 | facts | one per producer fact id | one per reported fact | one per **distinct** fact when the parse gave duplicates the same content-derived id |
 
-TAVI's losses are the standard's; the holon's were ours, and closing them is
+Tavi's losses are the standard's; the holon's were ours, and closing them is
 what the importers were good for.
 
 ## Reading the holon
@@ -77,7 +77,7 @@ Two round trips on the 26-filing corpus of 2024–2025 10-Ks and 10-Qs the
 
 1. **model → holon → model** is identical on all 26, across facts, labels,
    networks, concept fields, units and periods.
-2. Reading each filing from its **TAVI** and from its **holon** renders all
+2. Reading each filing from its **Tavi** and from its **holon** renders all
    **2,915 presentation networks identically** — same rows, same order, same
    labels — with the same calculation networks and the same `fact_grid`
    answers.

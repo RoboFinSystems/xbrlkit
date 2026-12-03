@@ -57,7 +57,7 @@ def test_periods_does_not_load_arelle() -> None:
   "module", ["xbrlkit.serialize.tavi", "xbrlkit.deserialize.tavi"]
 )
 def test_tavi_does_not_load_rdflib(module: str) -> None:
-  """TAVI is JSON; reading or writing it should not pay for an RDF stack."""
+  """Tavi is JSON; reading or writing it should not pay for an RDF stack."""
   result = subprocess.run(
     [sys.executable, "-c", f"import sys, {module}; print('rdflib' in sys.modules)"],
     capture_output=True,

@@ -506,8 +506,8 @@ def fact_membership(
   A fact belongs to every section whose presentation cites its concept and
   that declares its breakdown (:meth:`InformationBlock.admits`). An authored
   report that pinned a fact to one structure (``XbrlFact.structure_id``), or
-  a TAVI that located it in one group (``XbrlFact.section_role``), keeps the
-  pin. This is the one membership rule: the holon's fact sets and the TAVI's
+  a Tavi that located it in one group (``XbrlFact.section_role``), keeps the
+  pin. This is the one membership rule: the holon's fact sets and the Tavi's
   ``xbrl:factLocation`` / ``rs:groups`` are written from it.
   """
   by_concept: dict[str, list[InformationBlock]] = defaultdict(list)

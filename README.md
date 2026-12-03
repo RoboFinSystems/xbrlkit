@@ -215,7 +215,7 @@ from xbrlkit.serve import FilingSession
 session = FilingSession()
 model = session.load("NVDA").model  # or "NVDA 10-Q", "cik:accession", "lei:…", a path
 holon = to_holon(model)  # holon.jsonld text
-tavi, gaps = to_tavi_report(model)  # the TAVI model, and what it could not carry
+tavi, gaps = to_tavi_report(model)  # the Tavi model, and what it could not carry
 model = from_holon_json(holon)  # and back again
 session.close()
 ```
@@ -285,7 +285,7 @@ result = check_report(model, require_source=True)
 result.ok, result.to_dict()["problems"]  # (True, [])
 ```
 
-- **What the builder does**: mints the periods, units, fact ids and the presentation and calculation networks, so nobody writes a holon or a TAVI by hand
+- **What the builder does**: mints the periods, units, fact ids and the presentation and calculation networks, so nobody writes a holon or a Tavi by hand
 - **What the check covers**: every fact resolves, duplicate facts agree, every calculation foots, the balance sheet balances
 - **When a row is wrong**: `AuthoringError` names every row at fault
 - **A fact's `source`**: the document's name or URL, then `key=value` pairs saying where the value was read (`page=3` for a PDF, `sheet=BS&cell=B10` for a workbook, `label=` for the line's own wording)
@@ -313,9 +313,9 @@ model.
 ```
   EDGAR ───────────┐
   filings.xbrl.org ├──▶ Arelle ──▶ XbrlModel ──┬──▶ holon.jsonld ──▶ DataBook, workbook
-  XBRL zip / iXBRL ┘                 ▲         ├──▶ TAVI
+  XBRL zip / iXBRL ┘                 ▲         ├──▶ Tavi
                                      │         ├──▶ xBRL-JSON
-     holon, TAVI, ClawDog ───────────┤         ├──▶ ClawDog
+     holon, Tavi, ClawDog ───────────┤         ├──▶ ClawDog
      your own rows (author) ─────────┘         └──▶ property graph
 
                    primary HTML ──▶ xbrlkit.text ──▶ sections (text blocks, Items, tables)
@@ -333,7 +333,7 @@ that reaches into Arelle's `ModelXbrl` directly is bypassing it.
 | --- | --- |
 | [`parse`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/parse/README.md) | Arelle in, `XbrlModel` out: the load, the DTS cache policy, taxonomy packages |
 | [`serialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serialize/README.md) | The formats out, and the gap reports |
-| [`deserialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/deserialize/README.md) | A holon, a TAVI or a ClawDog report read back into the model, no Arelle |
+| [`deserialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/deserialize/README.md) | A holon, a Tavi or a ClawDog report read back into the model, no Arelle |
 | [`holon`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md) | The holon format, `validate`, `databook` and `workbook` |
 | [`edgar`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/edgar/README.md) | The SEC: discovery, download, full-text search, 1994 onward |
 | [`filings_org`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/filings_org/README.md) | ESEF and the national regimes, by LEI |

@@ -4,7 +4,7 @@ The property that matters is the **round trip**: a model projected into a
 serialization and read back has to be the same model, and where it is not, the
 difference has to be the serialization's own gap rather than the importer's
 invention. So these tests assert both halves — what comes back, and what does
-not — and then assert the two importers agree with each other, because a TAVI
+not — and then assert the two importers agree with each other, because a Tavi
 and a holon of one filing are two descriptions of the same report and should
 answer a question the same way.
 """
@@ -710,7 +710,7 @@ def test_a_filings_tavi_carries_no_report_properties(model: XbrlModel) -> None:
 
 
 def test_tavi_reads_an_exact_fact_as_infinitely_precise(model: XbrlModel) -> None:
-  """TAVI writes INF by leaving `decimals` out; the reader must not read that
+  """Tavi writes INF by leaving `decimals` out; the reader must not read that
   as unknown, or an exact fact loses to a rounded duplicate of itself."""
   assets = next(f for f in model.facts if f.concept_qname == "us-gaap:Assets")
   assets.decimals = "INF"
@@ -818,7 +818,7 @@ def test_round_trip_keeps_the_concept_facts(model: XbrlModel, fmt: str) -> None:
 def test_tavi_rebuilds_the_definition_network_from_its_cube(
   through_tavi: XbrlModel, through_holon: XbrlModel
 ) -> None:
-  """TAVI turns the dimensional wiring into cube objects; the reader walks them
+  """Tavi turns the dimensional wiring into cube objects; the reader walks them
   back into a definition network, so the axes, the domain and the members
   (followed across the ``targetRole`` hop) read as the holon's do. This
   fixture's role presents no table, so the hypercube keeps the cube's name."""
@@ -999,7 +999,7 @@ def test_holon_collapses_duplicate_facts(model: XbrlModel) -> None:
   """A holon addresses a fact by its id, and the parse derives that id from the
   fact's content (Arelle's MD5), so a filing's duplicate facts are one node.
 
-  TAVI names each fact positionally instead and keeps both. This is the one
+  Tavi names each fact positionally instead and keeps both. This is the one
   place the two serializations disagree about how many facts a filing has, and
   it is the emitters' difference rather than the importers'.
   """
@@ -1079,7 +1079,7 @@ def test_a_report_that_is_not_an_sec_filing_keeps_its_identity(
 ) -> None:
   """A ledger's own report identifies its entity under its own scheme.
 
-  Both importers used to lose half of that: TAVI looked for the entity's label
+  Both importers used to lose half of that: Tavi looked for the entity's label
   under a `cik:` name it had reconstructed rather than the SQName the document
   wrote, and the holon called any entity an SEC CIK because that is the model's
   default. Found on a real RoboLedger report, whose two files disagreed about
@@ -1115,7 +1115,7 @@ def test_a_holon_with_no_scheme_does_not_invent_an_sec_one(model: XbrlModel) -> 
 
 
 def test_both_importers_answer_the_same(model: XbrlModel, tmp_path: Path) -> None:
-  """A TAVI and a holon of one filing are two descriptions of one report, so
+  """A Tavi and a holon of one filing are two descriptions of one report, so
   every tool has to answer the same over either.
 
   This is the property the exercise turns on: the tool set is written against
@@ -1458,7 +1458,7 @@ def test_a_holon_that_is_not_one_is_refused() -> None:
 
 
 def test_period_literals_read_both_ways() -> None:
-  """TAVI writes an exclusive-end dateTime; earlier emitters wrote inclusive
+  """Tavi writes an exclusive-end dateTime; earlier emitters wrote inclusive
   dates. Both land on the same period."""
   exclusive = period_from_interval("2024-01-01T00:00:00/2025-01-01T00:00:00")
   inclusive = period_from_interval("2024-01-01/2024-12-31")
@@ -1616,7 +1616,7 @@ def test_three_authored_fact_provenance_anchors_survive_both_projections(
 
 
 def test_tavi_round_trip_keeps_the_producers_fact_ids(model: XbrlModel) -> None:
-  """A map keyed by a producer's fact ids survives the TAVI round trip — the
+  """A map keyed by a producer's fact ids survives the Tavi round trip — the
   invariant the first outside adopter asked for, which positional names broke."""
   got = from_tavi_json(to_tavi(model))
   assert [f.id for f in got.facts] == [f.id for f in model.facts]

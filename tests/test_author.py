@@ -218,7 +218,7 @@ def test_an_authored_report_survives_each_serialization(fmt: str) -> None:
 
 
 def test_a_report_read_from_tavi_can_be_written_as_a_holon() -> None:
-  """A pure unit comes back from TAVI under the instance namespace even when
+  """A pure unit comes back from Tavi under the instance namespace even when
   the document never bound it, so the holon written next keeps its periods
   readable and every fact with them."""
   model = build_report(_rows())
@@ -273,7 +273,7 @@ def test_a_fact_with_no_source_fails_only_when_a_source_is_required() -> None:
 
 
 def test_a_dropped_fact_is_caught_by_the_count() -> None:
-  """A TAVI fact whose period cannot be read is left out by the reader; the
+  """A Tavi fact whose period cannot be read is left out by the reader; the
   gaps now count it and the check fails on the count."""
   model = build_report(_rows())
   document = json.loads(to_tavi(model))

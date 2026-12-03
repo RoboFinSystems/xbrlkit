@@ -68,7 +68,7 @@ START
 EDGAR `cik:accession`, or a ticker (`NVDA`, `NVDA 10-Q`). Outside the SEC it \
 takes `lei:<LEI>` for a filer's latest filing on filings.xbrl.org, or that \
 index's own filing id — ESEF and the national regimes, identified by LEI \
-rather than by ticker or CIK. XBRL is not the only source: a TAVI compiled \
+rather than by ticker or CIK. XBRL is not the only source: a Tavi compiled \
 model (`.tavi.json`), a holon (`.holon.jsonld`) or a model.json written by \
 export_filing loads at once — by path or by URL — and answers everything \
 below, so a report that was never an SEC filing, a ledger's own output \
@@ -354,7 +354,7 @@ def build_server(
       "and the text sections. `source` is "
       "a local path (an inline XBRL .htm, an XBRL instance .xml, a filing "
       "directory, a .zip or .xbri package, or a JSON report: a ClawDog report, "
-      "a TAVI compiled model, a holon, or a model.json written by export_filing), "
+      "a Tavi compiled model, a holon, or a model.json written by export_filing), "
       "an http(s) URL — an XBRL document Arelle can load, or a JSON report "
       "published as an artifact — an EDGAR `cik:accession` (e.g. "
       "`1045810:0001045810-26-000021`), a ticker with an optional form "
@@ -873,7 +873,7 @@ def build_server(
       f"Write the loaded filing as one of xbrlkit's projections into {export_dir} "
       "(the server's --out-dir) and return the path: `clawdog` (ClawDog "
       "JSON-LD), `holon` (RDF / JSON-LD, opens in the RoboSystems holon "
-      "viewer), `tavi` (the Project TAVI compiled model, JSON), `oim` "
+      "viewer), `tavi` (the Project Tavi compiled model, JSON), `oim` "
       "(xBRL-JSON), `lpg` (the property graph as a LadybugDB database, the "
       "one to query; needs the lpg extra), `icebug` (experimental: the same "
       "graph as an icebug-disk directory any LadybugDB reads in place; "

@@ -374,7 +374,7 @@ def test_a_manifest_without_a_model_is_not_a_published_filing() -> None:
   assert published == PublishedFiling(
     accession="acc", holon_url="http://x/f/holon.jsonld"
   )
-  # A filing published as a TAVI model alone is still a published filing.
+  # A filing published as a Tavi model alone is still a published filing.
   only_tavi = _published_from(
     "acc", [{"kind": "tavi", "name": "tavi.json"}], "http://x/f/"
   )
@@ -390,9 +390,9 @@ def test_a_manifest_without_a_model_is_not_a_published_filing() -> None:
 
 
 def _publish_tavi(tmp_path: Path, base: str, *, holon_reachable: bool = True) -> None:
-  """List a TAVI model in the ACME catalog ahead of the holon, so the load
+  """List a Tavi model in the ACME catalog ahead of the holon, so the load
   order is the reader's choice and not the catalog's; remove the holon when it
-  should be unreachable. The TAVI carries its text block inline."""
+  should be unreachable. The Tavi carries its text block inline."""
   folder = f"{base}/2024/{CIK}/{ACCESSION}"
   root = tmp_path / "2024" / CIK / ACCESSION
   model = _model_with_text()
