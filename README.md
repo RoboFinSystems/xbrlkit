@@ -182,48 +182,25 @@ above.
 ### NSE financial results filings
 
 A results filing from India's National Stock Exchange names its taxonomy by a
-bare file name, with nowhere to fetch it from. For three taxonomies, `view`,
-`serve` and `FilingSession` take it from a cache, with nothing to set up beside
-the filing:
+bare file name, with nowhere to fetch it from. xbrlkit resolves three of them
+from a cache: Ind AS 2018-03-31, Ind AS 2020-03-31 and NBFC 2020-03-31.
 
-| Taxonomy | The filing's `schemaRef` |
-| --- | --- |
-| Ind AS 2018-03-31 | `Ind-AS_entry_point_2018-03-31.xsd`, or `Ind-AS_entry_point_2017-03-31.xsd` |
-| Ind AS 2020-03-31 | `Ind-AS_entry_point_2020-03-31.xsd` |
-| NBFC 2020-03-31 | `in-bse-fin-2020-03-31.xsd` |
-
-xbrlkit ships no NSE file, so the first load stops and says what to do: which
-taxonomy the filing needs, where to download it and what to run. All three are
-in one zip, NSE's "Taxonomy Archives". Download it in a browser from the
-[link](https://nsearchives.nseindia.com//web/mediaattachment/2026-07/Taxonomy_Archives_20260731164437.zip)
-the message gives (listed on NSE's
-[XBRL information page](https://www.nseindia.com/static/companies-listing/xbrl-information)),
-then add it once:
+xbrlkit ships no NSE file. The first load stops and names the taxonomy, the
+link to NSE's "Taxonomy Archives" zip and the command to run. Download the zip
+in a browser and add it once:
 
 ```bash
 xbrlkit cache taxonomy add Taxonomy_Archives_20260731164437.zip
-xbrlkit cache taxonomy list                 # what is registered, and what is cached
 xbrlkit view ./filing.xml                   # now it loads
 ```
 
-- **The zip is checked by SHA-256.** Its address carries a date, so NSE will
-  replace it one day; a different file is refused, saying the pinned archive has
-  changed, until xbrlkit's registry is updated.
-- **Where it goes**: `~/.cache/xbrlkit/taxonomies/`, or under
-  `$XBRL_HOLON_CACHE_DIR`. Give an MCP server the same value as the shell you
-  add from.
-- **Fetching is opt-in.** With `XBRLKIT_TAXONOMY_FETCH=true`, a load that misses
-  the cache downloads the pinned URL itself, with the same check. It is off by
-  default: whether a program may download from NSE is your call, under their
-  terms of use. `XBRLKIT_ARELLE_OFFLINE=1` never fetches.
-- **A setup of your own wins.** A taxonomy copied beside the filing, or a
-  taxonomy package around it, loads as before.
-- **A link on NSE's own server does not load.** NSE answers a browser and not a
-  program, so the load is refused with the advice to download the filing and
-  load the saved file. A results filing served from a host that answers loads
-  by its URL, against the cached taxonomy.
-- **Not covered**: other taxonomy families and years, and the integrated filings
-  (`in-capmkt`).
+Download the filing in a browser too: a link on NSE's own server is refused,
+because NSE answers a browser and not a program.
+
+The [`nse-filings` skill](https://github.com/RoboFinSystems/xbrlkit/blob/main/skills/nse-filings/SKILL.md)
+walks an assistant through the whole sequence. The hash check, the cache
+location, the opt-in fetch and how to register another taxonomy are in
+[`parse/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/parse/README.md#registered-taxonomies).
 
 ### Use it as a library
 
