@@ -5,7 +5,7 @@ already serialized. A report read out of a spreadsheet or a PDF package starts
 from rows: this concept, this period, this value, from this cell. ``build_report``
 turns those rows into the model, minting the period, unit and fact ids and the
 presentation and calculation networks, so the author never writes a holon or a
-TAVI by hand and the writers then emit either.
+Tavi by hand and the writers then emit either.
 
 The builder is strict where the readers are tolerant: a row it cannot place is
 an error naming the row, never a fact that quietly goes missing.

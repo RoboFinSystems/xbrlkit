@@ -1,6 +1,6 @@
 """Project a neutral ``XbrlModel`` into a ClawDog JSON-LD document.
 
-The ClawDog shape is the authored-report lane beside holon and TAVI: a JSON-LD
+The ClawDog shape is the authored-report lane beside holon and Tavi: a JSON-LD
 graph of report, entity, periods, units, concepts, facts, networks, and the
 calculation equations implied by calculation networks. It keeps producer fact
 ids and fact provenance first-class, because those are the anchors a

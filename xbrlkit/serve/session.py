@@ -184,14 +184,14 @@ class LoadedFiling:
   # (``EX-99.1``): an 8-K's release, searched and paged with the form.
   exhibits_in_text: list[str] = field(default_factory=list)
   # The document the filing was loaded from, when it already is one of the
-  # serializations this server hands out (a holon, a TAVI), and which one.
+  # serializations this server hands out (a holon, a Tavi), and which one.
   # ``view_filing`` serves that document as it is rather than a re-projection
   # of the model: a producer's document may say things the model has no slot
   # for, and the reader who asked to see the report asked to see that one.
   source_document: str | None = None
   source_kind: str | None = None
   # Where the model was read from: EDGAR, a file, a URL, filings.xbrl.org, or
-  # the RoboSystems CDN, whose published TAVI is RoboSystems' parse of the
+  # the RoboSystems CDN, whose published Tavi is RoboSystems' parse of the
   # filing rather than the filing itself. Every answer about the filing
   # rests on it, so describe_filing and the load receipt say it.
   read_from: dict[str, str] = field(default_factory=dict)
@@ -300,7 +300,7 @@ def _enrich_filer(loaded: LoadedFiling, fields: Mapping[str, Any]) -> None:
 
 
 def _restore_sec_identity(model: XbrlModel, sec_base_url: str) -> None:
-  """Fill the two things a published TAVI or holon does not carry and the
+  """Fill the two things a published Tavi or holon does not carry and the
   property graph keys on, from what it does.
 
   The report URI is the primary document's EDGAR Archives URL, which scopes the
@@ -334,7 +334,7 @@ def _restore_sec_identity(model: XbrlModel, sec_base_url: str) -> None:
 @dataclass
 class PublishedFiling:
   """A filing as the public data CDN lists it: the representations to load
-  (the holon first, the TAVI model beside it), the document as filed when it
+  (the holon first, the Tavi model beside it), the document as filed when it
   was published too, and the filer's ticker — the key the catalog holds that
   filer's identity under."""
 
@@ -346,7 +346,7 @@ class PublishedFiling:
 
   @property
   def model_urls(self) -> list[str]:
-    """The representations to try, in order: the holon, then the TAVI model."""
+    """The representations to try, in order: the holon, then the Tavi model."""
     return [url for url in (self.holon_url, self.tavi_url) if url]
 
 
@@ -357,7 +357,7 @@ def _published_from(
   ticker: str | None = None,
 ) -> PublishedFiling | None:
   """The published filing a catalog entry or manifest describes, or ``None``
-  when it lists neither a TAVI model nor a holon."""
+  when it lists neither a Tavi model nor a holon."""
   holon = document = tavi = None
   for rep in representations if isinstance(representations, list) else []:
     if not isinstance(rep, dict):
@@ -586,7 +586,7 @@ class FilingSession:
     """A JSON file, read into the model without Arelle.
 
     Four of the JSON shapes xbrlkit knows are read directly: the parse saved
-    by ``export_filing model``, a TAVI compiled model, a holon, and a ClawDog
+    by ``export_filing model``, a Tavi compiled model, a holon, and a ClawDog
     report. Each is a representation of the report rather than a rendering of
     it, so the tools work over it unchanged — and none of them is something
     Arelle can load.
@@ -608,7 +608,7 @@ class FilingSession:
         raise SourceError(
           f"{path.name} is "
           f"{JSON_KIND_NAMES.get(kind, 'not a JSON file xbrlkit recognises')}"
-          "; this server reads a saved parse, a TAVI compiled model, a holon, "
+          "; this server reads a saved parse, a Tavi compiled model, a holon, "
           "a ClawDog report, and XBRL packages."
         )
     except (ClawDogError, TaviError, HolonError, ValueError) as exc:
@@ -653,7 +653,7 @@ class FilingSession:
       raise SourceError(_ENTRY_POINT_NEEDS_A_PACKAGE.format(source=url))
     if suffix in _JSON_SUFFIXES:
       # A JSON report is read here, not by Arelle, which cannot load one. This
-      # is how a report published as an artifact — a holon or a TAVI on a CDN —
+      # is how a report published as an artifact — a holon or a Tavi on a CDN —
       # is opened by its URL rather than downloaded first.
       return self._load_json(self._fetch(url), url)
     fetch_failure: SourceError | None = None
@@ -1192,11 +1192,11 @@ class FilingSession:
     }
 
   def _load_published(self, published: PublishedFiling, source: str) -> LoadedFiling:
-    """The filing from its published holon — the complete report — or its TAVI
+    """The filing from its published holon — the complete report — or its Tavi
     model when there is no holon, or it cannot be read, with the document as
     filed beside it when the CDN has that too — the same shape an EDGAR load
     gives, in a fraction of the time and with no Arelle. The holon's large text
-    blocks are fragments, fetched on load; the TAVI carries its text inline."""
+    blocks are fragments, fetched on load; the Tavi carries its text inline."""
     urls = published.model_urls
     into = self._tmp / (published.accession or Path(urls[0].split("?", 1)[0]).stem)
     document: Path | None = None
@@ -1327,7 +1327,7 @@ class FilingSession:
       except RuntimeError as exc:
         raise SourceError(
           f"Arelle could not load {target}: not an XBRL or inline XBRL document "
-          "it recognises (a TAVI, holon or OIM file needs its importer)."
+          "it recognises (a Tavi, holon or OIM file needs its importer)."
         ) from exc
       try:
         resolved.check(mx)
@@ -1355,7 +1355,7 @@ class FilingSession:
       # call whether there is a document behind it worth holding.
       raise NoXbrlFound(
         f"{target} holds no XBRL facts or concepts: not an XBRL or inline XBRL "
-        "document (a TAVI, holon or OIM file needs its importer)."
+        "document (a Tavi, holon or OIM file needs its importer)."
       )
     if unresolved:
       self._missing = MissingTaxonomy(unresolved, undefined)
@@ -1751,7 +1751,7 @@ def _locate(text: str, content: str, words: int = 12, slack: int = 40) -> int | 
 # What each JSON xbrlkit recognises is called, for the one it cannot yet read.
 JSON_KIND_NAMES = {
   "holon": "a holon (JSON-LD)",
-  "tavi": "a TAVI compiled model",
+  "tavi": "a Tavi compiled model",
   "clawdog": "a ClawDog report",
   "oim": "an xBRL-JSON (OIM) report",
   "model": "a saved parse",

@@ -54,7 +54,7 @@ from ..schema import (
 
 # The RoboSystems platform's UUID5 namespace (``robosystems.utils.uuid``).
 # Ids minted against it are the platform's ids; this projection shares them
-# on purpose, where the holon / TAVI / OIM projections keep xbrlkit's own.
+# on purpose, where the holon / Tavi / OIM projections keep xbrlkit's own.
 PLATFORM_NAMESPACE = uuid.UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
 
 # What the platform stamps on ``Report.xbrl_processor_version``.
@@ -320,7 +320,7 @@ class _Projection:
     namespace = self.model.filing.extension_namespace
     if not namespace:
       return
-    # A model read back from TAVI or a holon carries no role ids at all; the role
+    # A model read back from Tavi or a holon carries no role ids at all; the role
     # URI's last segment is the id for nearly every role. An Arelle parse keeps
     # skipping the networks it gave no id.
     derived = not any(network.role_id for network in self.model.networks)
@@ -396,7 +396,7 @@ class _Projection:
 
   def _fact(self, fact: XbrlFact) -> None:
     if fact.source_hash is None:
-      # No parser hash (a model read back from TAVI or a holon): a duplicate is
+      # No parser hash (a model read back from Tavi or a holon): a duplicate is
       # recognised by what Arelle's hash covers instead, so a value the filer
       # tagged twice is still one fact.
       content = _fact_content(fact)
@@ -603,7 +603,7 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
   exceptions. An entity is described as of the newest filing in the stack: its
   filer category, name or exchange can change between filings, and each
   filing's own value stays in its ``dei`` facts. And an element's dimensional
-  role (hypercube, axis, domain member), which a model read back from TAVI
+  role (hypercube, axis, domain member), which a model read back from Tavi
   infers from how its own filing uses the concept, is kept if any filing shows
   it.
   """

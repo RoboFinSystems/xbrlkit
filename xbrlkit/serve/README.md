@@ -40,14 +40,14 @@ one.
 For an SEC filing named by ticker or `cik:accession`, the server first looks
 for it on the RoboSystems public data CDN (`https://public.robosystems.ai`),
 where the RoboSystems SEC pipeline publishes each filing it has processed as a
-TAVI model and a holon. That loads in about a second; parsing the filing from
+Tavi model and a holon. That loads in about a second; parsing the filing from
 EDGAR with Arelle takes 30 to 60. When the CDN has no copy, it parses from
 EDGAR.
 
 The published copy is **RoboSystems' parse of the filing, not the filing as
 filed**. The server reads the holon, the complete report, and falls back to the
-TAVI model. Either lacks Arelle's fact hashes (so fact ids differ from an EDGAR
-parse) and concept references; the TAVI fallback also drops the definition arcs
+Tavi model. Either lacks Arelle's fact hashes (so fact ids differ from an EDGAR
+parse) and concept references; the Tavi fallback also drops the definition arcs
 a hypercube cannot express. It is as current as the xbrlkit that processed it. So the answer says which one you have: `load_filing` and `describe_filing`
 return `read_from`, `{"kind": "published", "url": …}` for a CDN copy, or
 `edgar`, `file`, `url` or `filings.xbrl.org` otherwise.
@@ -98,7 +98,7 @@ The tools are the shapes a reader needs, not a query language.
 | `documents`, `read_document` | what else was filed — exhibits, an 8-K's press release, a 13F's holdings table — each with its URL and whether it reads natively; and reading one |
 | `records` | an XML filing's own tables — a Form 4's transactions and holdings, a 13F's positions — as rows, with the header fields beside them |
 | `search_text`, `read_text` | regex search over the readable text — the whole primary document, or the tagged text blocks alone — and paging from an offset. A pattern that matches more than came back also says where the matches fall, by section, busiest first, and how many further sections hold the rest; one that matches nothing counts its own words separately, so a phrase the filer words differently is a step rather than a dead end |
-| `export_filing` | the filing as ClawDog, holon, TAVI, xBRL-JSON, a LadybugDB database (the graph to query), an experimental icebug-disk tree, `model` (the parse itself, reloadable without Arelle), a DataBook (the report as Markdown to read) or a workbook (an Excel file, a sheet per section; needs the `xlsx` extra), written under `--out-dir` (`~/xbrlkit/output` by default). With `filings`, the two graph formats stack several loaded filings into one graph — a company's years, or peers — keeping what they share once and every fact on its own report |
+| `export_filing` | the filing as ClawDog, holon, Tavi, xBRL-JSON, a LadybugDB database (the graph to query), an experimental icebug-disk tree, `model` (the parse itself, reloadable without Arelle), a DataBook (the report as Markdown to read) or a workbook (an Excel file, a sheet per section; needs the `xlsx` extra), written under `--out-dir` (`~/xbrlkit/output` by default). With `filings`, the two graph formats stack several loaded filings into one graph — a company's years, or peers — keeping what they share once and every fact on its own report |
 | `run_cypher` | one read-only Cypher query over a graph `export_filing` wrote, single or stacked, with a 60-second limit and at most 200 rows. **Listed only when LadybugDB is installed** (`xbrlkit[lpg]`): without it there is no graph to query |
 | `view_filing` | the filing rendered as a report in the browser: it is serialized, served from an unguessable path on loopback (readable only by the viewer's origin, for as long as this server runs), and the link comes back to hand to the user |
 | `search_filings` | which filings across EDGAR match a phrase, form, date range or filer — the discovery step before `load_filing`, since every hit carries the `cik:accession` that loads it. Returns a page and the total matched; EDGAR's full-text index begins in 2001 |

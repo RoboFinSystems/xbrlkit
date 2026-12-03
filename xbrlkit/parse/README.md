@@ -67,7 +67,7 @@ a duration from them and keeps the facts. The rules are narrow on purpose:
 - Only duration concepts are placed, and a rebuilt context has no dimensions.
 
 A fact kept this way carries `provenance.kind == "recovered_context"`, which
-the holon and TAVI projections write and their readers restore, and the
+the holon and Tavi projections write and their readers restore, and the
 context is listed in `parse_report.recovered_contexts`. Arelle hashes a fact
 with its context, so these facts' ids fold in the context id.
 
@@ -86,7 +86,7 @@ and, for each concept, the members sum to the `FourD` total of that same concept
 with at least one member that is not zero. No sum is taken across concepts.
 
 A re-dated fact carries `provenance.kind == "corrected_context"`, which the
-holon and TAVI projections write and their readers restore.
+holon and Tavi projections write and their readers restore.
 `parse_report.corrected_contexts` lists each context with the dates used, the
 dates filed and its `One<X>D` sibling if there is one. A group left as filed is
 listed in `parse_report.unverified_contexts`, each context with a reason:

@@ -12,7 +12,7 @@
     xbrlkit workbook output/<accno>.holon.jsonld             # -> output/<accno>.xlsx
 
 Wires the three layers: ``edgar`` (fetch) -> ``parse`` (Arelle -> XbrlModel) ->
-``serialize`` (XbrlModel -> a ClawDog document, a holon, a TAVI compiled
+``serialize`` (XbrlModel -> a ClawDog document, a holon, a Tavi compiled
 model, an OIM report, or a property-graph database).
 
 ``--format lpg`` needs the ``lpg`` extra (``pip install "xbrlkit[lpg]"``) and
@@ -541,7 +541,7 @@ def _already_serialized(source: str, fmt: str) -> Path | None:
   """A local file that already *is* the requested serialization.
 
   Serving it verbatim is not only faster than a round trip through the model:
-  a TAVI document read in and written back is the round-tripped document, and
+  a Tavi document read in and written back is the round-tripped document, and
   ``.tavi.gaps.json`` exists precisely because that is not the same document.
   What the user names is what they see.
   """

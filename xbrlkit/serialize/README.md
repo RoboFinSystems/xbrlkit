@@ -7,7 +7,7 @@ parse captures the full XBRL and each serializer decides what to shed.
 | Target | Status | Notes |
 | --- | --- | --- |
 | **holon** (`.holon.jsonld`) | shipped | RDF/JSON-LD, renders in the [xbrlkit viewer](https://xbrlkit.com/). **Lossless against the model** — see below |
-| **TAVI** (`.tavi.json`) | shipped | [Project TAVI](https://www.xbrl.org/Specification/tavi/PWD-2026-09-01/tavi-PWD-2026-09-01.html) compiled model, PWD-2026-09-01 |
+| **Tavi** (`.tavi.json`) | shipped | [Project Tavi](https://www.xbrl.org/Specification/tavi/PWD-2026-09-01/tavi-PWD-2026-09-01.html) compiled model, PWD-2026-09-01 |
 | **OIM** (`.oim.json`) | shipped | xBRL-JSON, checked fact-for-fact against Arelle's own writer |
 | **property graph** (`.lbdb`, icebug-disk, parquet) | shipped | the [RoboSystems](https://robosystems.ai) `sec` graph's tables, ids and DDL, as one LadybugDB file per filing or an icebug-disk tree any LadybugDB queries in place |
 | **ClawDog** (`.clawdog.jsonld`) | shipped | authored-report JSON-LD with fact provenance and calculation equations |
@@ -40,9 +40,9 @@ parity is every fact on 3M FY2024 (3,150) and Boeing FY2024 (2,688), and all
 but one on Microsoft FY2024 (1,855 of 1,856); footnotes are the one construct
 the model does not carry.
 
-## TAVI, and its gap report
+## Tavi, and its gap report
 
-TAVI is a **public working draft** whose name is explicitly a working title.
+Tavi is a **public working draft** whose name is explicitly a working title.
 The emitter is written against the prose of PWD-2026-09-01, checked against the
 eight example models published with the draft, and then diffed object class by
 object class against the compiled model Arelle's `XbrlModel` plugin writes for
@@ -56,7 +56,7 @@ what this emitter chose.
 
 The one genuine transformation is dimensionality: XBRL says it with arcroles
 over `<xs:element>`s — a hypercube is an element, an axis is an element — while
-TAVI gives each its own object type, so the definition networks are read back
+Tavi gives each its own object type, so the definition networks are read back
 into cube, dimension, domain class, domain network and member objects.
 
 ## The holon
@@ -176,7 +176,7 @@ a node id that arrives twice with different properties is an error, never a
 silent pick. Two exceptions. An entity is described as of the newest filing in
 the stack: a filer's category, name or exchange can change between filings, and
 each filing's own value stays in its `dei` facts. And an element's dimensional
-role (hypercube, axis, domain member): a model read back from TAVI marks it only
+role (hypercube, axis, domain member): a model read back from Tavi marks it only
 where its own filing uses the concept that way, so two filings can disagree, and
 the role any filing shows is kept. A container cannot be appended to instead: a tree's rows are
 positional, and `COPY` into an existing `.lbdb` stops at the first shared id.
@@ -223,10 +223,10 @@ the 26-filing corpus; the two explained differences are association ids (random
 on the platform, derived from the arc here) and exact duplicate arcs inside
 Arelle's aggregate `XBRL-dimensions` network, which the derived ids collapse.
 
-### From a model read back from TAVI or a holon
+### From a model read back from Tavi or a holon
 
 That identity holds for a model parsed by Arelle. A model read back from its
-TAVI or its holon — what `xbrlkit serve` loads for a published SEC filing — does
+Tavi or its holon — what `xbrlkit serve` loads for a published SEC filing — does
 not carry Arelle's fact hash, the networks' role ids or the filer's schema
 namespace, so the projection works from what it does carry:
 
@@ -244,6 +244,6 @@ Measured on two published 10-Ks, a small-cap's and a large-cap's, against the
 Arelle parse: the report, periods, units, labels and dimensions have the same
 ids; the fact count is equal; every presentation and calculation association
 has the same id. What
-still differs is what the TAVI does not hold — elements no fact or network
+still differs is what the Tavi does not hold — elements no fact or network
 mentions, concept references, and the definition arcs a hypercube cannot
 express.

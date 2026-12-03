@@ -182,48 +182,25 @@ above.
 ### NSE financial results filings
 
 A results filing from India's National Stock Exchange names its taxonomy by a
-bare file name, with nowhere to fetch it from. For three taxonomies, `view`,
-`serve` and `FilingSession` take it from a cache, with nothing to set up beside
-the filing:
+bare file name, with nowhere to fetch it from. xbrlkit resolves three of them
+from a cache: Ind AS 2018-03-31, Ind AS 2020-03-31 and NBFC 2020-03-31.
 
-| Taxonomy | The filing's `schemaRef` |
-| --- | --- |
-| Ind AS 2018-03-31 | `Ind-AS_entry_point_2018-03-31.xsd`, or `Ind-AS_entry_point_2017-03-31.xsd` |
-| Ind AS 2020-03-31 | `Ind-AS_entry_point_2020-03-31.xsd` |
-| NBFC 2020-03-31 | `in-bse-fin-2020-03-31.xsd` |
-
-xbrlkit ships no NSE file, so the first load stops and says what to do: which
-taxonomy the filing needs, where to download it and what to run. All three are
-in one zip, NSE's "Taxonomy Archives". Download it in a browser from the
-[link](https://nsearchives.nseindia.com//web/mediaattachment/2026-07/Taxonomy_Archives_20260731164437.zip)
-the message gives (listed on NSE's
-[XBRL information page](https://www.nseindia.com/static/companies-listing/xbrl-information)),
-then add it once:
+xbrlkit ships no NSE file. The first load stops and names the taxonomy, the
+link to NSE's "Taxonomy Archives" zip and the command to run. Download the zip
+in a browser and add it once:
 
 ```bash
 xbrlkit cache taxonomy add Taxonomy_Archives_20260731164437.zip
-xbrlkit cache taxonomy list                 # what is registered, and what is cached
 xbrlkit view ./filing.xml                   # now it loads
 ```
 
-- **The zip is checked by SHA-256.** Its address carries a date, so NSE will
-  replace it one day; a different file is refused, saying the pinned archive has
-  changed, until xbrlkit's registry is updated.
-- **Where it goes**: `~/.cache/xbrlkit/taxonomies/`, or under
-  `$XBRL_HOLON_CACHE_DIR`. Give an MCP server the same value as the shell you
-  add from.
-- **Fetching is opt-in.** With `XBRLKIT_TAXONOMY_FETCH=true`, a load that misses
-  the cache downloads the pinned URL itself, with the same check. It is off by
-  default: whether a program may download from NSE is your call, under their
-  terms of use. `XBRLKIT_ARELLE_OFFLINE=1` never fetches.
-- **A setup of your own wins.** A taxonomy copied beside the filing, or a
-  taxonomy package around it, loads as before.
-- **A link on NSE's own server does not load.** NSE answers a browser and not a
-  program, so the load is refused with the advice to download the filing and
-  load the saved file. A results filing served from a host that answers loads
-  by its URL, against the cached taxonomy.
-- **Not covered**: other taxonomy families and years, and the integrated filings
-  (`in-capmkt`).
+Download the filing in a browser too: a link on NSE's own server is refused,
+because NSE answers a browser and not a program.
+
+The [`nse-filings` skill](https://github.com/RoboFinSystems/xbrlkit/blob/main/skills/nse-filings/SKILL.md)
+walks an assistant through the whole sequence. The hash check, the cache
+location, the opt-in fetch and how to register another taxonomy are in
+[`parse/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/parse/README.md#registered-taxonomies).
 
 ### Use it as a library
 
@@ -238,7 +215,7 @@ from xbrlkit.serve import FilingSession
 session = FilingSession()
 model = session.load("NVDA").model  # or "NVDA 10-Q", "cik:accession", "lei:…", a path
 holon = to_holon(model)  # holon.jsonld text
-tavi, gaps = to_tavi_report(model)  # the TAVI model, and what it could not carry
+tavi, gaps = to_tavi_report(model)  # the Tavi model, and what it could not carry
 model = from_holon_json(holon)  # and back again
 session.close()
 ```
@@ -308,7 +285,7 @@ result = check_report(model, require_source=True)
 result.ok, result.to_dict()["problems"]  # (True, [])
 ```
 
-- **What the builder does**: mints the periods, units, fact ids and the presentation and calculation networks, so nobody writes a holon or a TAVI by hand
+- **What the builder does**: mints the periods, units, fact ids and the presentation and calculation networks, so nobody writes a holon or a Tavi by hand
 - **What the check covers**: every fact resolves, duplicate facts agree, every calculation foots, the balance sheet balances
 - **When a row is wrong**: `AuthoringError` names every row at fault
 - **A fact's `source`**: the document's name or URL, then `key=value` pairs saying where the value was read (`page=3` for a PDF, `sheet=BS&cell=B10` for a workbook, `label=` for the line's own wording)
@@ -336,9 +313,9 @@ model.
 ```
   EDGAR ───────────┐
   filings.xbrl.org ├──▶ Arelle ──▶ XbrlModel ──┬──▶ holon.jsonld ──▶ DataBook, workbook
-  XBRL zip / iXBRL ┘                 ▲         ├──▶ TAVI
+  XBRL zip / iXBRL ┘                 ▲         ├──▶ Tavi
                                      │         ├──▶ xBRL-JSON
-     holon, TAVI, ClawDog ───────────┤         ├──▶ ClawDog
+     holon, Tavi, ClawDog ───────────┤         ├──▶ ClawDog
      your own rows (author) ─────────┘         └──▶ property graph
 
                    primary HTML ──▶ xbrlkit.text ──▶ sections (text blocks, Items, tables)
@@ -356,7 +333,7 @@ that reaches into Arelle's `ModelXbrl` directly is bypassing it.
 | --- | --- |
 | [`parse`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/parse/README.md) | Arelle in, `XbrlModel` out: the load, the DTS cache policy, taxonomy packages |
 | [`serialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serialize/README.md) | The formats out, and the gap reports |
-| [`deserialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/deserialize/README.md) | A holon, a TAVI or a ClawDog report read back into the model, no Arelle |
+| [`deserialize`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/deserialize/README.md) | A holon, a Tavi or a ClawDog report read back into the model, no Arelle |
 | [`holon`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md) | The holon format, `validate`, `databook` and `workbook` |
 | [`edgar`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/edgar/README.md) | The SEC: discovery, download, full-text search, 1994 onward |
 | [`filings_org`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/filings_org/README.md) | ESEF and the national regimes, by LEI |

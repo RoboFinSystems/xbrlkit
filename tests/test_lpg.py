@@ -1012,7 +1012,7 @@ class TestMerge:
 
 
 def _read_back(model: XbrlModel) -> XbrlModel:
-  """The model as it comes back from its TAVI, with the two identity fields the
+  """The model as it comes back from its Tavi, with the two identity fields the
   serve session restores for a published filing put back."""
   from xbrlkit.deserialize import from_tavi_json
   from xbrlkit.serialize import to_tavi

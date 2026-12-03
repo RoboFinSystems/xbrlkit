@@ -55,7 +55,7 @@ class FilingMeta(BaseModel):
   # Arelle loaded (the inline primary document, or the classic instance).
   report_date: date | None = None
   acceptance_datetime: str | None = None
-  # ``None`` when the source cannot say: a model imported from a TAVI
+  # ``None`` when the source cannot say: a model imported from a Tavi
   # document or a holon describes a report, and neither records whether the
   # filing behind it was inline XBRL.
   is_inline_xbrl: bool | None = True
@@ -179,18 +179,18 @@ class Concept(BaseModel):
   # otherwise the item type with "ItemType" removed ("Monetary", "String").
   nice_type: str | None = None
   # The item type's QName and namespace, so a projection can name it — a
-  # taxonomy-defined type (dei:yesNoItemType) becomes a datatype object in TAVI
+  # taxonomy-defined type (dei:yesNoItemType) becomes a datatype object in Tavi
   # rather than being folded to its base — and the XML Schema simple type it
   # ultimately derives from (Arelle's baseXsdType: "string", "decimal", …).
   item_type_qname: str | None = None
   item_type_namespace: str | None = None
   base_xsd_type: str | None = None
-  # xsi:nillable on the element. TAVI defaults it to false and a nil fact on a
+  # xsi:nillable on the element. Tavi defaults it to false and a nil fact on a
   # concept that does not declare it is an error; every us-gaap concept does.
   nillable: bool = False
   # Whether facts of this concept are OIM "text facts" — string-derived, and
   # not one of the DTR no-language item types. This is what decides whether the
-  # OIM language dimension applies, and it is the same line TAVI draws for its
+  # OIM language dimension applies, and it is the same line Tavi draws for its
   # text-fact definition. Neither `item_type` nor the base XSD type answers it:
   # centralIndexKeyItemType and enumerationSetItemType are both token-derived,
   # and only the first takes a language. Resolving it requires walking the type
@@ -260,7 +260,7 @@ class FactProvenance(BaseModel):
   in the document is a locator, not a derivation. A report produced from a
   ledger knows which trial-balance line, journal entry, rule or agent asserted
   each fact, and that is what this carries. The holon writes it as PROV-O
-  (``prov:hadPrimarySource`` / ``prov:wasAttributedTo``) and the TAVI
+  (``prov:hadPrimarySource`` / ``prov:wasAttributedTo``) and the Tavi
   projection as fact properties under declared property types; both readers
   restore it. The typed object exists so no producer has to mint a bare
   ``source_ref`` string of its own.
@@ -305,7 +305,7 @@ class XbrlFact(BaseModel):
   # same as an empty string, and which every serialization writes as null.
   is_nil: bool = False
   # The fact's xml:lang, which XBRL carries on non-numeric facts. Both OIM and
-  # TAVI have a place for it; the parse previously kept language only on
+  # Tavi have a place for it; the parse previously kept language only on
   # labels, so every projection was silently dropping it.
   language: str | None = None
   # The media type of a text fact's value (``text/markdown`` for an authored
@@ -318,7 +318,7 @@ class XbrlFact(BaseModel):
   # pin. (serialization-waist phase 2)
   structure_id: str | None = None
   # The section the producer placed this fact in, as that section's extended
-  # link role: TAVI's core ``xbrl:factLocation`` names one group per fact, and
+  # link role: Tavi's core ``xbrl:factLocation`` names one group per fact, and
   # the reader keeps it as a pin that ``fact_membership`` honours after
   # ``structure_id``. A filing leaves it ``None``.
   section_role: str | None = None
