@@ -159,6 +159,26 @@ Each format is described in
 and the holon itself in
 [`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md).
 
+### Skills for an assistant
+
+The repository ships [agent skills](https://github.com/RoboFinSystems/xbrlkit/tree/main/skills):
+instructions an assistant loads when the job comes up. Install them into Claude
+Code, Cursor, Codex or another agent with the open
+[`skills`](https://github.com/vercel-labs/skills) CLI:
+
+```bash
+npx skills add RoboFinSystems/xbrlkit
+```
+
+| Skill | What it is for |
+| --- | --- |
+| `xbrlkit` | Connecting the MCP server, and which tool answers which question |
+| `nse-filings` | Loading a results filing from India's National Stock Exchange |
+| `margin-vs-public-peer` | Comparing a company's margins with a public peer's 10-K, from the [Harbinger FinLab skill library](https://harbinger.finance/skills) |
+
+The skills install instructions only. The MCP server is connected separately, as
+above.
+
 ### NSE financial results filings
 
 A results filing from India's National Stock Exchange names its taxonomy by a
@@ -198,8 +218,12 @@ xbrlkit view ./filing.xml                   # now it loads
   terms of use. `XBRLKIT_ARELLE_OFFLINE=1` never fetches.
 - **A setup of your own wins.** A taxonomy copied beside the filing, or a
   taxonomy package around it, loads as before.
-- **Not covered**: a filing given as a URL, other taxonomy families and years,
-  and the integrated filings (`in-capmkt`).
+- **A link on NSE's own server does not load.** NSE answers a browser and not a
+  program, so the load is refused with the advice to download the filing and
+  load the saved file. A results filing served from a host that answers loads
+  by its URL, against the cached taxonomy.
+- **Not covered**: other taxonomy families and years, and the integrated filings
+  (`in-capmkt`).
 
 ### Use it as a library
 
