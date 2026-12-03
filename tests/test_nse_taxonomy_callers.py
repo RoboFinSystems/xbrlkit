@@ -20,7 +20,7 @@ import pytest
 
 from tests.nse_mini import MiniArchive, filing, mini_archive, taxonomy_files
 from xbrlkit import cli
-from xbrlkit.config import Config
+from xbrlkit.config import DEFAULT_USER_AGENT, Config
 from xbrlkit.parse import load_model, nse_registry, taxonomy_cache, taxonomy_resolver
 from xbrlkit.parse.taxonomy_cache import TaxonomyError
 from xbrlkit.serve.session import FilingSession, SourceError
@@ -380,3 +380,168 @@ class TestSessionByUrl:
       session.load(url)
 
     assert targets == [url]
+
+  # -- review of #142 ----------------------------------------------------------
+
+  def test_a_url_that_answers_404_gives_arelles_message_and_what_to_do(
+    self, cached: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    """The failed fetch does not end the load: Arelle is asked, and when it
+    cannot load the URL either the message says what to do."""
+    _, base = site
+    url = f"{base}/filing.xml"
+
+    with pytest.raises(SourceError) as excinfo:
+      session.load(url)
+
+    message = str(excinfo.value)
+    assert message.startswith(("Arelle could not load", "filing.xml is XBRL, but"))
+    assert "404" in message
+    assert "in a browser" in message and "load the saved file from disk" in message
+    assert not list(session._tmp.glob("url-*"))
+
+  def test_offline_a_url_arelle_holds_in_its_cache_still_loads(
+    self, mini: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    """The host answers 404, so the fetch fails; Arelle, offline, still serves
+    the filing and the taxonomy beside it from its own cache, as it did before
+    the fetch was added."""
+    from xbrlkit.parse import arelle_load
+
+    folder, base = site
+    url = f"{base}/filing.xml"
+    cntlr = arelle_load._build_controller(
+      session.config.arelle_cache_dir, offline=True, config=session.config
+    )
+    try:
+      held = Path(cntlr.webCache.urlToCacheFilepath(url))
+    finally:
+      arelle_load.close(cntlr)
+    _write(held.parent, filing(INDAS_2020, "2020-03-31", ("Revenue", "IndAsOnly")))
+    for relative, content in taxonomy_files(mini.taxonomy("indas-2020-03-31")).items():
+      _write((held.parent / relative).parent, content, Path(relative).name)
+    assert session.config.arelle_offline
+
+    loaded = session.load(url)
+
+    assert _concepts_of_facts(loaded.model.facts) == ["IndAsOnly", "Revenue"]
+    assert list(folder.iterdir()) == []
+
+  def test_no_copy_is_left_when_the_resolver_does_not_take_it(
+    self,
+    cached: MiniArchive,
+    session: FilingSession,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+  ) -> None:
+    seen: list[list[str]] = []
+
+    class Stop(Exception):
+      pass
+
+    def parse(target: Any, **kwargs: Any) -> Any:
+      seen.append([p.name for p in session._tmp.glob("url-*")])
+      raise Stop
+
+    monkeypatch.setattr(session, "_parse", parse)
+    folder, base = site
+    _write(
+      folder,
+      filing("acme-2025.xsd", "2020-03-31").replace(
+        "http://www.bseindia.com/xbrl/fin/", "http://acme.example/"
+      ),
+    )
+
+    with pytest.raises(Stop):
+      session.load(f"{base}/filing.xml")
+
+    assert seen == [[]]
+    assert not list(session._tmp.glob("url-*"))
+
+  def test_a_refused_url_load_says_to_download_the_filing(
+    self, cached: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    folder, base = site
+    _write(folder, filing("in-bse-fin-2019-03-31.xsd", "2019-03-31"))
+
+    with pytest.raises(SourceError) as excinfo:
+      session.load(f"{base}/filing.xml?sig=secret")
+
+    message = str(excinfo.value)
+    assert "no registered taxonomy" in message
+    assert (
+      f"download the filing from {base}/filing.xml and load the saved file "
+      "from disk" in message
+    )
+    assert "secret" not in message
+    assert "beside the filing." not in message
+    assert not list(session._tmp.glob("url-*"))
+
+  def test_a_refused_local_load_keeps_its_message(
+    self, cached: MiniArchive, session: FilingSession, tmp_path: Path
+  ) -> None:
+    path = _write(tmp_path / "local", filing("in-bse-fin-2019-03-31.xsd", "2019-03-31"))
+
+    with pytest.raises(SourceError) as excinfo:
+      session.load(str(path))
+
+    message = str(excinfo.value)
+    assert "put that taxonomy's files beside the filing." in message
+    assert "download" not in message
+
+  def test_a_url_with_a_query_string(
+    self, cached: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    folder, base = site
+    _write(folder, filing(INDAS_2020, "2020-03-31", ("Revenue", "IndAsOnly")))
+    url = f"{base}/filing.xml?download=1&sig=abc"
+
+    loaded = session.load(url)
+
+    assert _concepts_of_facts(loaded.model.facts) == ["IndAsOnly", "Revenue"]
+    assert loaded.missing_taxonomy is None
+    assert loaded.model.filing.report_uri == url
+    assert not list(session._tmp.glob("url-*"))
+
+  def test_unload_after_a_url_load(
+    self, cached: MiniArchive, session: FilingSession, site: tuple[Path, str]
+  ) -> None:
+    folder, base = site
+    _write(folder, filing(INDAS_2020, "2020-03-31", ("Revenue", "IndAsOnly")))
+    url = f"{base}/filing.xml"
+    loaded = session.load(url)
+
+    assert session.unload(loaded.id) == loaded.id
+
+    with pytest.raises(SourceError, match="No filing is loaded"):
+      session.get()
+    assert not list(session._tmp.glob("url-*"))
+    assert session.load(url).model.facts
+
+  def test_the_fetch_does_not_send_the_declared_identity(
+    self, cached: MiniArchive, tmp_path: Path
+  ) -> None:
+    """The identity declared for the SEC stays with the SEC: the fetch sends
+    xbrlkit's default User-Agent, as the NSE taxonomy fetch does."""
+    folder = tmp_path / "site-ua"
+    _write(folder, filing(INDAS_2020, "2020-03-31"))
+    seen: list[str | None] = []
+
+    class Recording(http.server.SimpleHTTPRequestHandler):
+      def do_GET(self) -> None:  # noqa: N802 - the handler's name
+        seen.append(self.headers.get("User-Agent"))
+        super().do_GET()
+
+    held = FilingSession(
+      Config(arelle_offline=True, user_agent="Jane Filer jane@example.com")
+    )
+    handler = partial(Recording, directory=str(folder))
+    with socketserver.TCPServer(("127.0.0.1", 0), handler) as httpd:
+      threading.Thread(target=httpd.serve_forever, daemon=True).start()
+      try:
+        held.load(f"http://127.0.0.1:{httpd.server_address[1]}/filing.xml")
+      finally:
+        httpd.shutdown()
+        held.close()
+
+    assert seen == [DEFAULT_USER_AGENT]
