@@ -80,6 +80,10 @@ _DOCUMENT_SUFFIXES = _INLINE_SUFFIXES | _PLAIN_SUFFIXES | {".xml"}
 # A filing fetched from a host that is not the SEC's goes without the identity a
 # user declared for the SEC, as the NSE taxonomy fetch does.
 _UNDECLARED_HEADERS = {"User-Agent": DEFAULT_USER_AGENT}
+# Seconds that fetch waits. It only looks for a taxonomy to resolve, and Arelle
+# is asked for the URL after it, so a host that does not answer is given up on
+# early: the advice to download the filing should not take minutes to arrive.
+_RESOLVER_FETCH_TIMEOUT = 10
 _ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 _CIK_ACCESSION_RE = re.compile(r"^(\d{1,10})[:/](\d{10}-\d{2}-\d{6})$")
 # filings.xbrl.org: a filer by LEI (20 alphanumerics), or one filing by the
@@ -662,7 +666,12 @@ class FilingSession:
       # from its cache when offline, as before.
       folder = Path(tempfile.mkdtemp(prefix="url-", dir=self._tmp))
       try:
-        copy = self._fetch(url, into=folder, headers=_UNDECLARED_HEADERS)
+        copy = self._fetch(
+          url,
+          into=folder,
+          headers=_UNDECLARED_HEADERS,
+          timeout=_RESOLVER_FETCH_TIMEOUT,
+        )
       except SourceError as exc:
         fetch_failure, copy = exc, None
       try:
@@ -697,14 +706,15 @@ class FilingSession:
     url: str,
     into: Path | None = None,
     headers: Mapping[str, str] | None = None,
+    timeout: float = 60,
   ) -> Path:
     """The document at ``url``, saved beside this session's other work — under
     ``into`` when two filings would otherwise share a file name. Sent with
-    ``headers``, else :attr:`Config.headers`."""
+    ``headers``, else :attr:`Config.headers`, and given ``timeout`` seconds."""
     bare = url.split("?", 1)[0]
     sent = dict(headers) if headers is not None else self.config.headers
     try:
-      resp = requests.get(url, headers=sent, timeout=60)
+      resp = requests.get(url, headers=sent, timeout=timeout)
       resp.raise_for_status()
     except requests.HTTPError as exc:
       # The query is left out: on a presigned link it is the credential.
