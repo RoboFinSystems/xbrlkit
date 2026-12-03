@@ -105,6 +105,7 @@ def registry_packages(
   packages: Sequence[str | Path] = (),
   config: Config = CONFIG,
   taxonomies: Sequence[Taxonomy] | None = None,
+  origin: str | None = None,
 ) -> Iterator[Resolution]:
   """The packages to load ``filing`` with, for as long as the load takes.
 
@@ -113,9 +114,11 @@ def registry_packages(
   cache — or, only with :attr:`Config.taxonomy_fetch` on and not offline, from
   the pinned URL. Raises :class:`TaxonomyError` when the filing names no
   registered taxonomy or more than one, or the taxonomy is not to be had.
+  ``origin`` is the URL ``filing`` was fetched from, if it was (see
+  :func:`select`).
   """
   source = str(filing)
-  selection = None if packages else select(filing, taxonomies)
+  selection = None if packages else select(filing, taxonomies, origin=origin)
   if selection is None:
     yield Resolution(source=source, packages=list(packages))
     return
@@ -140,11 +143,16 @@ def registry_packages(
 
 
 def select(
-  filing: str | Path, taxonomies: Sequence[Taxonomy] | None = None
+  filing: str | Path,
+  taxonomies: Sequence[Taxonomy] | None = None,
+  *,
+  origin: str | None = None,
 ) -> Selection | None:
   """The registered taxonomy ``filing`` needs, or ``None`` when it is not the
   resolver's to load. Raises :class:`TaxonomyError` for a results filing that
-  names no registered taxonomy, or a filing that names more than one."""
+  names no registered taxonomy, or a filing that names more than one.
+  ``origin`` is the URL ``filing`` was fetched from, if it was: the refusal's
+  advice is then to download the filing, not to put files beside it."""
   path = Path(filing)
   if not path.is_file():
     return None
@@ -176,11 +184,19 @@ def select(
     )
   if not matched:
     listed = "; ".join(f"{t.title} ({', '.join(t.schema_refs)})" for t in known)
+    if origin is None:
+      where = "put that taxonomy's files beside the filing."
+    else:
+      # Files cannot be put beside a URL. The query is left out: on a
+      # presigned link it is the credential.
+      where = (
+        f"download the filing from {origin.split('?', 1)[0]} and load the saved "
+        "file from disk, with that taxonomy's files beside it."
+      )
     raise TaxonomyError(
       f"{path.name} is a financial results filing whose schemaRef "
       f"({', '.join(relative)}) matches no registered taxonomy. Registered: "
-      f"{listed}. To load it with your own copy of its taxonomy, put that "
-      "taxonomy's files beside the filing."
+      f"{listed}. To load it with your own copy of its taxonomy, {where}"
     )
   [taxonomy] = matched
   chosen = tuple(r for r in relative if PurePosixPath(r).name in taxonomy.schema_refs)

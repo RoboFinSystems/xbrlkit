@@ -30,7 +30,7 @@ from zipfile import BadZipFile, ZipFile
 import requests
 from xml.etree import ElementTree
 
-from xbrlkit.config import CONFIG, Config
+from xbrlkit.config import CONFIG, DEFAULT_USER_AGENT, Config
 from xbrlkit.deserialize import (
   ClawDogError,
   HolonError,
@@ -77,6 +77,9 @@ _EXTERNAL_TEXT_WORKERS = 8
 # letter) is a document EDGAR holds and this cannot read; it is named as such
 # rather than loaded empty.
 _DOCUMENT_SUFFIXES = _INLINE_SUFFIXES | _PLAIN_SUFFIXES | {".xml"}
+# A filing fetched from a host that is not the SEC's goes without the identity a
+# user declared for the SEC, as the NSE taxonomy fetch does.
+_UNDECLARED_HEADERS = {"User-Agent": DEFAULT_USER_AGENT}
 _ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 _CIK_ACCESSION_RE = re.compile(r"^(\d{1,10})[:/](\d{10}-\d{2}-\d{6})$")
 # filings.xbrl.org: a filer by LEI (20 alphanumerics), or one filing by the
@@ -649,24 +652,59 @@ class FilingSession:
       # is how a report published as an artifact — a holon or a TAVI on a CDN —
       # is opened by its URL rather than downloaded first.
       return self._load_json(self._fetch(url), url)
+    fetch_failure: SourceError | None = None
+    if suffix == ".xml":
+      # A results filing names its taxonomy by bare file name, which the
+      # registry resolves only for a filing on disk: such a filing is fetched
+      # and loaded as a local one would be. The copy serves that load only. The
+      # fetch goes out without the identity declared for the SEC, as Arelle's
+      # own fetch of the URL does; when it fails, the URL is Arelle's to load,
+      # from its cache when offline, as before.
+      folder = Path(tempfile.mkdtemp(prefix="url-", dir=self._tmp))
+      try:
+        copy = self._fetch(url, into=folder, headers=_UNDECLARED_HEADERS)
+      except SourceError as exc:
+        fetch_failure, copy = exc, None
+      try:
+        if copy is not None and _names_a_registered_taxonomy(copy):
+          model = self._parse(
+            copy, accession=accession, filing=None, entity=None, origin=url
+          )
+          model.filing.report_uri = url
+          return self._finish(accession, url, model, None, None)
+      finally:
+        shutil.rmtree(folder, ignore_errors=True)
     try:
       model = self._parse(url, accession=accession, filing=None, entity=None)
-    except NoXbrlFound:
+    except NoXbrlFound as exc:
+      if fetch_failure is not None:
+        raise _download_it_yourself(exc, fetch_failure, url) from exc
       if suffix not in _DOCUMENT_SUFFIXES:
         raise
       return self._document_only(self._fetch(url), url, accession, None)
+    except SourceError as exc:
+      if fetch_failure is None:
+        raise
+      raise _download_it_yourself(exc, fetch_failure, url) from exc
     target: Path | None = None
     if suffix in _INLINE_SUFFIXES:
       # Arelle keeps its own copy; fetch the document once more for the text.
       target = self._fetch(url)
     return self._finish(accession, url, model, target, None)
 
-  def _fetch(self, url: str, into: Path | None = None) -> Path:
+  def _fetch(
+    self,
+    url: str,
+    into: Path | None = None,
+    headers: Mapping[str, str] | None = None,
+  ) -> Path:
     """The document at ``url``, saved beside this session's other work — under
-    ``into`` when two filings would otherwise share a file name."""
+    ``into`` when two filings would otherwise share a file name. Sent with
+    ``headers``, else :attr:`Config.headers`."""
     bare = url.split("?", 1)[0]
+    sent = dict(headers) if headers is not None else self.config.headers
     try:
-      resp = requests.get(url, headers=self.config.headers, timeout=60)
+      resp = requests.get(url, headers=sent, timeout=60)
       resp.raise_for_status()
     except requests.HTTPError as exc:
       # The query is left out: on a presigned link it is the credential.
@@ -1236,7 +1274,10 @@ class FilingSession:
     filing: FilingMeta | None,
     entity: EntityIdentity | None,
     packages: list[Path] | None = None,
+    origin: str | None = None,
   ) -> XbrlModel:
+    """``origin`` is the URL ``target`` was fetched from, when it was: the
+    resolver's advice is then about that URL."""
     from xbrlkit.parse import (
       DtsResolutionError,
       close,
@@ -1250,7 +1291,10 @@ class FilingSession:
       packages = _taxonomy_packages(target)
     # With no package of the filing's own, a registered taxonomy it names by
     # bare file name is resolved from the cache.
-    with _registry_resolution(target, packages, self.config) as resolved, _ARELLE_LOCK:
+    with (
+      _registry_resolution(target, packages, self.config, origin) as resolved,
+      _ARELLE_LOCK,
+    ):
       try:
         mx = load_model(
           target,
@@ -1787,7 +1831,10 @@ def _tag_prefix(fact: Any) -> str:
 
 @contextmanager
 def _registry_resolution(
-  target: Path | str, packages: list[Path], config: Config
+  target: Path | str,
+  packages: list[Path],
+  config: Config,
+  origin: str | None = None,
 ) -> Iterator[Resolution]:
   """:func:`~xbrlkit.parse.registry_packages` for the session: a taxonomy that
   cannot be resolved is a :class:`SourceError`, which carries its message to the
@@ -1795,10 +1842,36 @@ def _registry_resolution(
   from xbrlkit.parse import TaxonomyError, registry_packages
 
   try:
-    with registry_packages(target, packages=packages, config=config) as resolved:
+    with registry_packages(
+      target, packages=packages, config=config, origin=origin
+    ) as resolved:
       yield resolved
   except TaxonomyError as exc:
     raise SourceError(str(exc)) from exc
+
+
+def _download_it_yourself(
+  failure: SourceError, fetch_failure: SourceError, url: str
+) -> SourceError:
+  """A URL neither fetched nor loaded by Arelle: both reasons, and what to do.
+  The query is left out: on a presigned link it is the credential."""
+  bare = url.split("?", 1)[0]
+  return SourceError(
+    f"{str(failure).replace(url, bare)} {fetch_failure} Download {bare} in a browser and load the saved "
+    "file from disk."
+  )
+
+
+def _names_a_registered_taxonomy(path: Path) -> bool:
+  """Whether the registry resolver takes ``path`` — to load it, or to refuse
+  it with a message a URL load must give too."""
+  from xbrlkit.parse import TaxonomyError
+  from xbrlkit.parse.taxonomy_resolver import select
+
+  try:
+    return select(path) is not None
+  except TaxonomyError:
+    return True
 
 
 def _taxonomy_packages(target: Path | str) -> list[Path]:
