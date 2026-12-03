@@ -182,11 +182,19 @@ above.
 ### NSE financial results filings
 
 A results filing from India's National Stock Exchange names its taxonomy by a
-bare file name, with nowhere to fetch it from. xbrlkit resolves three of them
-from a cache: Ind AS 2018-03-31, Ind AS 2020-03-31 and NBFC 2020-03-31.
+bare file name, with nowhere to fetch it from. xbrlkit resolves these from a
+cache:
+
+- financial results: Ind AS 2018-03-31, Ind AS 2020-03-31, NBFC 2020-03-31
+  (in the "Taxonomy Archives" zip);
+- integrated filings (Finance), `in-capmkt`: Ind AS, Banking, NBFC and Other
+  Than Bank, 2025-01-31 (in the same zip) and 2026-01-31 (one zip per family on
+  NSE's [XBRL page](https://www.nseindia.com/companies-listing/xbrl-information)).
+  The family is read from the namespace the filing declares, not its file name.
+  The insurance families (GI, LI) are not covered.
 
 xbrlkit ships no NSE file. The first load stops and names the taxonomy, the
-link to NSE's "Taxonomy Archives" zip and the command to run. Download the zip
+link to its zip and the command to run. Download the zip
 in a browser and add it once:
 
 ```bash

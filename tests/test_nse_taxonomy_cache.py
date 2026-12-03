@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -41,8 +41,11 @@ def _files(root: Path) -> list[str]:
 
 
 class TestRegistry:
-  def test_lists_the_three_verified_taxonomies_in_one_pinned_archive(self) -> None:
-    taxonomies = nse_registry.TAXONOMIES
+  def test_lists_the_three_verified_results_taxonomies_in_one_pinned_archive(
+    self,
+  ) -> None:
+    # The in-capmkt records are tests/test_nse_capmkt.py's.
+    taxonomies = [t for t in nse_registry.TAXONOMIES if t.namespace is None]
     assert [(t.family, t.entry) for t in taxonomies] == [
       ("Ind AS", "Ind-AS_entry_point_2018-03-31.xsd"),
       ("Ind AS", "Ind-AS_entry_point_2020-03-31.xsd"),
@@ -54,10 +57,18 @@ class TestRegistry:
       "Taxonomy_Archives_20260731164437.zip"
     }
 
-  def test_each_schema_ref_name_selects_exactly_one_taxonomy(self) -> None:
-    names = [name for t in nse_registry.TAXONOMIES for name in t.schema_refs]
+  def test_each_schema_ref_name_and_namespace_select_exactly_one_taxonomy(
+    self,
+  ) -> None:
+    # A name several records share is told apart by the namespace the filing
+    # declares.
+    names = [
+      (name, t.namespace) for t in nse_registry.TAXONOMIES for name in t.schema_refs
+    ]
     assert len(names) == len(set(names))
-    assert all(t.entry in t.schema_refs for t in nse_registry.TAXONOMIES)
+    assert all(
+      PurePosixPath(t.entry).name in t.schema_refs for t in nse_registry.TAXONOMIES
+    )
 
   def test_the_2017_name_is_an_alias_of_2018(self) -> None:
     [owner] = [

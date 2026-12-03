@@ -2,11 +2,12 @@
 name: nse-filings
 description: >-
   Load a financial results filing from India's National Stock Exchange (NSE)
-  into the xbrlkit MCP server: get the filing onto disk, make sure its Ind AS
-  or NBFC taxonomy is cached, load the saved file, and report what was dropped.
-  Use for "load this NSE filing", "read this company's quarterly results from
-  NSE", a link on nsearchives.nseindia.com, an XBRL file named INDAS_… or
-  NBFC_…, "Ind AS results", or any request to read an Indian listed company's
+  into the xbrlkit MCP server: get the filing onto disk, make sure its Ind AS,
+  NBFC or integrated filing taxonomy is cached, load the saved file, and report
+  what was dropped. Use for "load this NSE filing", "read this company's
+  quarterly results from NSE", a link on nsearchives.nseindia.com, an XBRL file
+  named INDAS_…, NBFC_… or INTEGRATED_FILING_…, "Ind AS results", or any
+  request to read an Indian listed company's
   financial results with xbrlkit.
 metadata:
   lane: use
@@ -47,17 +48,23 @@ Call `load_filing` with the file's path.
 - **It loads.** The taxonomy was already cached. Go to step 4.
 - **It is refused and names a taxonomy to download.** Go to step 3.
 - **It is refused because the filing "matches no registered taxonomy".** xbrlkit
-  resolves three: Ind AS 2018-03-31 (also filed under the 2017 name), Ind AS
-  2020-03-31 and NBFC 2020-03-31. Other families and years, and the integrated
-  filings (`in-capmkt`), are not covered. Tell the user which taxonomy the
-  message names. The filing still loads if they put that taxonomy's files
-  beside it.
+  resolves:
+  - results: Ind AS 2018-03-31 (also filed under the 2017 name), Ind AS
+    2020-03-31 and NBFC 2020-03-31;
+  - integrated filings (Finance), `in-capmkt`: Ind AS, Banking, NBFC and Other
+    Than Bank, 2025-01-31 and 2026-01-31. The family comes from the namespace
+    the filing declares; an `INTEGRATED_FILING_INDAS_…` file may be NBFC.
+
+  Other families and years, and the insurance integrated filings (GI, LI), are
+  not covered. Tell the user which taxonomy the message names. The filing still
+  loads if they put that taxonomy's files beside it.
 
 ## 3. Cache the taxonomy, once
 
-The refusal gives the taxonomy's name, the link to NSE's "Taxonomy Archives"
-zip, and the command to run. All three taxonomies are in that one zip, so this
-is done once per machine.
+The refusal gives the taxonomy's name, the link to its zip, and the command to
+run. The results taxonomies and the 2025-01-31 integrated ones are in NSE's
+"Taxonomy Archives" zip; each 2026-01-31 integrated family is a zip of its own.
+Each zip is added once per machine.
 
 1. Get the zip the same way as the filing (step 1).
 2. Run the command from the message: `uvx xbrlkit cache taxonomy add <zip>`.
