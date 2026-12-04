@@ -294,6 +294,65 @@ def test_the_adopted_role_is_cut_to_what_the_report_states() -> None:
   assert any("Governmental" in str(cell) for cell in cells)
 
 
+def test_a_line_is_placed_under_a_subtotal_the_page_does_not_print() -> None:
+  """A sum row whose total has no value still says where its term belongs:
+  the arc reaches the model and the holon, and there is nothing to foot."""
+  draft = _draft()
+  draft.declare(
+    [
+      ConceptRow(
+        qname="city:LiquidAssets",
+        label="Cash and deposits",
+        period_type="instant",
+        balance="debit",
+      )
+    ]
+  )
+  draft.adopt(
+    RoleSection(
+      role="net-position",
+      lines=[LineRow(concept="city:Deposits", parent="tx:LineItems")],
+      sums=[
+        *SUMS,
+        SumRow(total="city:LiquidAssets", term="city:Deposits", group="placement"),
+        SumRow(total="city:LiquidAssets", term="tx:Cash", group="placement"),
+        # a term the report does not state is still left out
+        SumRow(total="city:LiquidAssets", term="tx:Unused", group="placement"),
+      ],
+    )
+  )
+  draft.add_table(_page())
+  model = draft.build()
+  assert draft.check(model).ok, draft.check(model).problems
+  placement = next(
+    n
+    for n in model.networks
+    if n.kind == "calculation" and n.role_uri.endswith("placement")
+  )
+  assert {(a.from_qname, a.to_qname) for a in placement.arcs} == {
+    ("city:LiquidAssets", "city:Deposits"),
+    ("city:LiquidAssets", "tx:Cash"),
+  }
+  assert "city:LiquidAssets" in model.concepts
+  assert not [f for f in model.facts if f.concept_qname == "city:LiquidAssets"]
+  holon = to_holon(model)
+  assert validate_holon(holon).conforms
+  again = from_holon_json(holon)
+  kept = {
+    (a.from_qname, a.to_qname)
+    for n in again.networks
+    if n.kind == "calculation"
+    for a in n.arcs
+  }
+  assert ("city:LiquidAssets", "city:Deposits") in kept
+  # resuming the saved draft writes the same rows again
+  resumed = ReportDraft.from_json(draft.to_json(), _taxonomy()).build()
+  assert any(
+    n.kind == "calculation" and n.role_uri.endswith("placement")
+    for n in resumed.networks
+  )
+
+
 def test_a_report_stated_wholly_in_columns_reads_that_way_in_the_databook() -> None:
   from xbrlkit.holon.databook import to_databook
 
