@@ -220,6 +220,14 @@ def test_a_numeric_fact_without_its_number_fails(holon: dict[str, Any]) -> None:
   assert "A numeric fact carries rs:numericValue" in _messages(result, "scene")
 
 
+def test_a_numeric_fact_without_a_unit_fails(holon: dict[str, Any]) -> None:
+  doc = copy.deepcopy(holon)
+  fact = next(f for f in _typed(_graph(doc, "scene"), "rs:Fact") if "unit" in f)
+  del fact["unit"]
+  result = _validate(doc, check=False)
+  assert "A numeric fact cites its rs:Unit" in _messages(result, "scene")
+
+
 def test_a_period_with_no_date_is_a_warning_not_a_violation(
   holon: dict[str, Any],
 ) -> None:

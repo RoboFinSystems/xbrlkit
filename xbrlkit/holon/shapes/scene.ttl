@@ -96,6 +96,18 @@ hs:FactValueShape a sh:NodeShape ;
   ) ;
   sh:message "A numeric fact carries rs:numericValue; a nonnumeric fact carries none." .
 
+# A number is a number of something: a numeric fact cites its unit. The other
+# direction is not asked. A numeric concept reported nil has no number, so it
+# is written nonnumeric, and it keeps the unit its filing gave it.
+hs:FactUnitShape a sh:NodeShape ;
+  sh:targetClass rs:Fact ;
+  sh:or (
+    [ sh:property [ sh:path rs:factType ; sh:hasValue "numeric" ] ;
+      sh:property [ sh:path rs:unit ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path rs:factType ; sh:hasValue "nonnumeric" ] ]
+  ) ;
+  sh:message "A numeric fact cites its rs:Unit." .
+
 hs:PeriodShape a sh:NodeShape ;
   sh:targetClass rs:Period ;
   sh:property [

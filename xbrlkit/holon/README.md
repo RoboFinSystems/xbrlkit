@@ -108,7 +108,7 @@ the graph can be read alone.
 | --- | --- | --- |
 | `rs:Report` (exactly one) | `rs:entity` → an `rs:Entity` here; `rs:serializationVersion`; `rs:accessionNumber` (the report's identifier); `rs:reportingStyle` | `rs:form`, `rs:filingDate`, `rs:periodEndDate`, the fiscal focus, `rs:mode` |
 | `rs:Entity` | `rs:internalId`; `rs:scheme` (an IRI); `skos:prefLabel` | `rs:legalName`, `rs:ein` |
-| `rs:Fact` | `rs:element`, `rs:period`, `rs:entity`, each exactly one and described here; `rs:factType` (`numeric` or `nonnumeric`); `rs:internalId` | `rs:unit` (at most one, described here); `rs:numericValue` (an `xsd:decimal`) or `rs:stringValue`; `rs:decimals`; `rs:dimension`…; `rs:factSet`…; `rs:structure`; `rs:isNil`; `rs:language`; provenance (below) |
+| `rs:Fact` | `rs:element`, `rs:period`, `rs:entity`, each exactly one and described here; `rs:factType` (`numeric` or `nonnumeric`); `rs:internalId` | `rs:unit` (at most one, described here; a numeric fact has one); `rs:numericValue` (an `xsd:decimal`) or `rs:stringValue`; `rs:decimals`; `rs:dimension`…; `rs:factSet`…; `rs:structure`; `rs:isNil`; `rs:language`; provenance (below) |
 | `rs:Element` | `rs:internalId` (its QName); `rs:elementType` (`concept`, `abstract`, `axis`, `member`, `hypercube`); `rs:itemType`; `rs:abstract` | `xbrli:periodType`, `xbrli:balance`, labels, `rs:dataType`, `rs:baseType`, `rs:substitutionGroup` |
 | `rs:Period` | `xbrli:periodType` (`instant`, `duration`, `forever`) | `xbrli:instant`, or `xbrli:startDate` and `xbrli:endDate`; the calendar keys |
 | `rs:Unit` | `xbrli:measure` (an IRI) | |
