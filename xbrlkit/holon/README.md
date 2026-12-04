@@ -108,7 +108,7 @@ the graph can be read alone.
 | --- | --- | --- |
 | `rs:Report` (exactly one) | `rs:entity` → an `rs:Entity` here; `rs:serializationVersion`; `rs:accessionNumber` (the report's identifier); `rs:reportingStyle` | `rs:form`, `rs:filingDate`, `rs:periodEndDate`, the fiscal focus, `rs:mode` |
 | `rs:Entity` | `rs:internalId`; `rs:scheme` (an IRI); `skos:prefLabel` | `rs:legalName`, `rs:ein` |
-| `rs:Fact` | `rs:element`, `rs:period`, `rs:entity`, each exactly one and described here; `rs:factType` (`numeric` or `nonnumeric`); `rs:internalId` | `rs:unit` (at most one, described here); `rs:numericValue` (an `xsd:decimal`) or `rs:stringValue`; `rs:decimals`; `rs:dimension`…; `rs:factSet`…; `rs:structure`; `rs:isNil`; `rs:language`; provenance (below) |
+| `rs:Fact` | `rs:element`, `rs:period`, `rs:entity`, each exactly one and described here; `rs:factType` (`numeric` or `nonnumeric`); `rs:internalId` | `rs:unit` (at most one, described here; a numeric fact has one); `rs:numericValue` (an `xsd:decimal`) or `rs:stringValue`; `rs:decimals`; `rs:dimension`…; `rs:factSet`…; `rs:structure`; `rs:isNil`; `rs:language`; provenance (below) |
 | `rs:Element` | `rs:internalId` (its QName); `rs:elementType` (`concept`, `abstract`, `axis`, `member`, `hypercube`); `rs:itemType`; `rs:abstract` | `xbrli:periodType`, `xbrli:balance`, labels, `rs:dataType`, `rs:baseType`, `rs:substitutionGroup` |
 | `rs:Period` | `xbrli:periodType` (`instant`, `duration`, `forever`) | `xbrli:instant`, or `xbrli:startDate` and `xbrli:endDate`; the calendar keys |
 | `rs:Unit` | `xbrli:measure` (an IRI) | |
@@ -263,6 +263,16 @@ So the two go together and neither contains the other. The DataBook's process
 stamp names the holon as its primary input, by IRI and by SHA-256, and the
 document ends by pointing at it. Whoever wants the breakdown by segment, the
 roll-ups or the ledger goes to the holon.
+
+A section stated wholly in breakdowns is the exception. A government's
+statements are: every value belongs to a column (governmental activities, a
+fund) and none is a consolidated value. Its table takes one axis as its
+columns instead: the first axis of the section's table that every fact names
+and that has at most six members, with the parts before the whole they add up
+to. An axis on which every fact names the same member is said once beneath
+the table, and what is left of a fact's breakdown is a row beneath its line.
+The newest period is drawn; a section with no such axis is left to the holon
+as before.
 
 What a DataBook holds:
 

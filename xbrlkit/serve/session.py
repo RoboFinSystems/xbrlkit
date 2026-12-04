@@ -390,6 +390,8 @@ class FilingSession:
   def __init__(self, config: Config = CONFIG) -> None:
     self.config = config
     self._filings: dict[str, LoadedFiling] = {}
+    # Reports being authored (``xbrlkit.draft.ReportDraft``), by report id.
+    self.drafts: dict[str, Any] = {}
     self._filers: dict[str, dict[str, Any]] = {}
     self._tmp = Path(tempfile.mkdtemp(prefix="xbrlkit-serve-"))
     self._lock = threading.Lock()
@@ -453,9 +455,22 @@ class FilingSession:
       self._filings[loaded.id] = loaded
       return loaded
 
+  def put(self, filing_id: str, model: XbrlModel, source: str) -> LoadedFiling:
+    """Hold ``model`` under ``filing_id``, in place of what was there: a
+    report this process built, which nothing was loaded for."""
+    with self._lock:
+      loaded = self._finish(filing_id, source, model, None, None)
+      loaded.read_from = {"kind": "draft", "path": source}
+      self._filings[filing_id] = loaded
+      return loaded
+
+  def discard(self, filing_id: str) -> None:
+    self._filings.pop(filing_id, None)
+
   def unload(self, filing: str) -> str:
     hit = self.get(filing)
     del self._filings[hit.id]
+    self.drafts.pop(hit.id, None)
     if hit.package_dir is not None and self._tmp in hit.package_dir.parents:
       shutil.rmtree(hit.package_dir, ignore_errors=True)
     return hit.id

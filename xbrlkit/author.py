@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from datetime import date
 from typing import Literal
 
@@ -143,6 +144,9 @@ class FactRow(BaseModel):
   source_kind: str | None = None
   # Axis qname to member qname.
   dims: dict[str, str] = Field(default_factory=dict)
+  # Typed axis qname to its value: a breakdown the taxonomy leaves open, such
+  # as a line or a fund the reporter names itself.
+  typed_dims: dict[str, str] = Field(default_factory=dict)
 
 
 class LineRow(BaseModel):
@@ -154,11 +158,26 @@ class LineRow(BaseModel):
   weight: float | None = None
 
 
+class SumRow(BaseModel):
+  """One term of a total the presentation does not nest: ``total`` is checked
+  against its terms whether or not they sit beneath it on the page."""
+
+  total: str
+  term: str
+  weight: float = 1.0
+  # A total has one set of terms. A second way of reaching it (net position
+  # as its components, and as assets less liabilities) is a group of its own,
+  # named for what it checks.
+  group: str | None = None
+
+
 class SectionRow(BaseModel):
   """A statement or a table: its lines, top to bottom.
 
   A line with no parent hangs off ``head`` when one is given; with no head it
-  is the root of the tree and must have lines beneath it.
+  is the root of the tree and must have lines beneath it. ``sums`` adds
+  totals the lines do not nest, such as net position against assets and
+  liabilities.
   """
 
   name: str
@@ -166,6 +185,7 @@ class SectionRow(BaseModel):
   head: str | None = None
   role_uri: str | None = None
   lines: list[LineRow] = Field(default_factory=list)
+  sums: list[SumRow] = Field(default_factory=list)
 
 
 class ReportRows(BaseModel):
@@ -187,9 +207,15 @@ class ReportRows(BaseModel):
   facts: list[FactRow] = Field(default_factory=list)
 
 
-def build_report(rows: ReportRows) -> XbrlModel:
+def build_report(
+  rows: ReportRows, *, known: Mapping[str, Concept] | None = None
+) -> XbrlModel:
   """The model for ``rows``. Raises :class:`AuthoringError` naming every row
-  that cannot be placed; a report that builds has lost nothing."""
+  that cannot be placed; a report that builds has lost nothing.
+
+  ``known`` is a taxonomy's concepts by qname. A concept the rows cite and do
+  not declare is taken from it as it stands, so its type, balance and period
+  type are the taxonomy's and not a caller's reading of them."""
   problems: list[str] = []
   if not rows.report_id.strip():
     problems.append("report_id is empty")
@@ -199,6 +225,10 @@ def build_report(rows: ReportRows) -> XbrlModel:
     problems.append("reporting_style is empty")
 
   concepts = _concepts(rows, problems)
+  if known:
+    for qname in _cited(rows):
+      if qname not in concepts and qname in known:
+        concepts[qname] = known[qname]
   networks = _networks(rows, concepts, problems)
   periods: dict[str, Period] = {}
   units: dict[str, Unit] = {}
@@ -233,6 +263,26 @@ def build_report(rows: ReportRows) -> XbrlModel:
     facts=list(facts.values()),
     networks=networks,
   )
+
+
+def _cited(rows: ReportRows) -> set[str]:
+  """Every qname the rows name: on a fact, a breakdown, a line or a total."""
+  cited: set[str] = set()
+  for fact in rows.facts:
+    cited.add(fact.concept)
+    cited.update(fact.dims)
+    cited.update(fact.dims.values())
+    cited.update(fact.typed_dims)
+  for section in rows.sections:
+    if section.head:
+      cited.add(section.head)
+    for line in section.lines:
+      cited.add(line.concept)
+      if line.parent:
+        cited.add(line.parent)
+    for term in section.sums:
+      cited.update((term.total, term.term))
+  return cited
 
 
 def _namespace(qname: str, rows: ReportRows) -> str | None:
@@ -309,6 +359,7 @@ def _networks(
     roles.add(role)
     cited = [line.concept for line in section.lines]
     cited += [line.parent for line in section.lines if line.parent]
+    cited += [q for term in section.sums for q in (term.total, term.term)]
     if section.head:
       cited.append(section.head)
     missing = sorted({q for q in cited if q not in concepts})
@@ -351,6 +402,16 @@ def _networks(
             weight=line.weight,
           )
         )
+    calculation += sum_arcs([s for s in section.sums if s.group is None])
+    for group in dict.fromkeys(s.group for s in section.sums if s.group):
+      out.append(
+        Network(
+          role_uri=sum_role(role, group),
+          definition=group,
+          kind="calculation",
+          arcs=sum_arcs([s for s in section.sums if s.group == group]),
+        )
+      )
     # After the SEC's own numbering, so statements sort ahead of the tables.
     definition = _definition(section, len(STATEMENT_TITLES) + index + 1)
     for kind, arcs in (("presentation", presentation), ("calculation", calculation)):
@@ -369,6 +430,29 @@ def _networks(
         )
       )
   return out
+
+
+def sum_role(role: str, group: str | None) -> str:
+  """The role a group of sums is checked in: the section's own, or one
+  beneath it for a second way of reaching a total."""
+  return role if group is None else f"{role}/{_slug(group)}"
+
+
+def sum_arcs(terms: list[SumRow]) -> list[Arc]:
+  arcs = [
+    Arc(
+      from_qname=term.total,
+      to_qname=term.term,
+      arcrole=SUMMATION_ITEM_ARCROLE,
+      order=float(order),
+      weight=term.weight,
+    )
+    for order, term in enumerate(terms, start=1)
+  ]
+  targets = {arc.to_qname for arc in arcs}
+  for arc in arcs:
+    arc.is_root = arc.from_qname not in targets
+  return arcs
 
 
 def _unit(token: str) -> Unit | None:
@@ -413,10 +497,14 @@ def _fact(
       f"{where}: a {concept.period_type} concept reported for a {stated} period"
     )
     return None
-  for qname in (*row.dims, *row.dims.values()):
+  for qname in (*row.dims, *row.dims.values(), *row.typed_dims):
     if qname not in concepts:
       problems.append(f"{where}: undeclared dimension concept {qname!r}")
       return None
+  both = sorted(set(row.dims) & set(row.typed_dims))
+  if both:
+    problems.append(f"{where}: {both[0]!r} is given a member and a typed value")
+    return None
   period = (
     instant_period(row.end)
     if row.start is None
@@ -447,10 +535,19 @@ def _fact(
   periods.setdefault(period.id, period)
   if unit is not None:
     units.setdefault(unit.id, unit)
-  dims = [
-    DimQualifier(axis_qname=axis, member_qname=member)
-    for axis, member in sorted(row.dims.items())
-  ]
+  dims = sorted(
+    [
+      *(
+        DimQualifier(axis_qname=axis, member_qname=member)
+        for axis, member in row.dims.items()
+      ),
+      *(
+        DimQualifier(axis_qname=axis, typed_value=value, is_explicit=False)
+        for axis, value in row.typed_dims.items()
+      ),
+    ],
+    key=lambda d: d.axis_qname,
+  )
   decimals = None if row.decimals is None else str(row.decimals)
   # Content-derived, so the same row is the same fact on every build and two
   # rows that disagree stay two facts for the check to find.
@@ -460,7 +557,10 @@ def _fact(
       row.concept,
       period.id,
       unit.id if unit else "",
-      ";".join(f"{d.axis_qname}={d.member_qname}" for d in dims),
+      ";".join(
+        f"{d.axis_qname}={d.member_qname if d.is_explicit else d.typed_value}"
+        for d in dims
+      ),
       text or "",
     ]
   )
@@ -496,5 +596,6 @@ __all__ = (
   "LineRow",
   "ReportRows",
   "SectionRow",
+  "SumRow",
   "build_report",
 )

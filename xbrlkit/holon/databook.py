@@ -8,7 +8,10 @@ process stamp names the holon as its primary input, by IRI and by digest.
 
 It is a projection, not a copy. Each section of the report becomes a table of
 its consolidated values, with the same facts beside it as a small Turtle block
-a processor can load into the holon's ``#scene`` graph. The arrangement, the
+a processor can load into the holon's ``#scene`` graph. A section stated
+wholly in breakdowns, as a government's statements are (every value belongs to
+a column: governmental activities, a fund), has no consolidated value to show,
+so its table takes one axis as its columns instead. The arrangement, the
 roll-ups, the dimensional breakdowns and the ledger stay in the holon, and the
 DataBook points at the named graph that holds each. Whoever wants everything
 goes to the holon.
@@ -23,7 +26,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -31,11 +34,12 @@ from rdflib import RDF, XSD, Graph, Namespace, URIRef
 
 from .. import __version__
 from ..deserialize.holon import from_holon_report
+from ..check import _member_trees
 from ..information_block import InformationBlock, fact_membership, plan_blocks
 from ..model import XbrlFact, XbrlModel
 from ..namespaces import HOLON_VOCAB
 from . import DATASET, GRAPHS, HolonValidation, read_graphs, validate_holon
-from .pivot import PivotColumn, PivotRow, pivot_section
+from .pivot import PivotColumn, PivotRow, label_for, pivot_section
 
 RS = Namespace(HOLON_VOCAB)
 SHAPES_BASE = f"{HOLON_VOCAB}shapes/"
@@ -49,6 +53,9 @@ ABSENT = "absent"
 # A section's table stops being readable long before a holon stops being
 # useful: a section past these bounds is summarised and left to the holon.
 MAX_COLUMNS = 4
+# Members of one axis drawn across a table, for a section stated wholly in
+# breakdowns. Past this an axis is too wide to be the columns.
+MAX_MEMBER_COLUMNS = 6
 MAX_ROWS = 400
 # Across the whole document. A filing has a hundred detail tables behind its
 # statements and notes; past this many rows the rest are listed, not drawn.
@@ -97,6 +104,31 @@ class _Section:
   truncated: bool
   # Left out of the document to keep it readable; named in its contents.
   listed_only: bool = False
+  # Set for a section stated wholly in breakdowns: the table by member.
+  by_member: _ByMember | None = None
+
+
+@dataclass
+class _Line:
+  label: str
+  depth: int
+  strong: bool = False
+  negated: bool = False
+  cells: list[XbrlFact | None] = field(default_factory=list)
+
+
+@dataclass
+class _ByMember:
+  """A section's table with one axis across it: a column per member, a line
+  per concept, and beneath a line a row for each further breakdown of it."""
+
+  axis: str
+  heads: list[str]
+  lines: list[_Line]
+  # What every value in the table shares, said once beneath it.
+  shared: list[str]
+  period: str
+  other_periods: int
 
 
 def databook_from_holon(
@@ -246,14 +278,154 @@ def _sections(model: XbrlModel, *, details: bool = False) -> list[_Section]:
         truncated=truncated,
       )
     )
+    if not shown and dimensional:
+      by_member = _by_member(model, block, rows, columns)
+      if by_member is not None:
+        sections[-1].by_member = by_member
+        sections[-1].shown = list(
+          {f.id: f for line in by_member.lines for f in line.cells if f}.values()
+        )
   drawn = 0
   for section in sections:
     detail = section.block.level in DETAIL_LEVELS and not details
     if detail or drawn >= MAX_DOCUMENT_ROWS:
       section.listed_only = True
-      section.rows, section.shown = [], []
-    drawn += len(section.rows)
+      section.rows, section.shown, section.by_member = [], [], None
+    drawn += len(section.by_member.lines) if section.by_member else len(section.rows)
   return sections
+
+
+def _plain(label: str) -> str:
+  """A member's or an axis's label without the role XBRL writes after it."""
+  return re.sub(r"\s*\[(Member|Axis|Domain)\]$", "", label)
+
+
+def _by_member(
+  model: XbrlModel,
+  block: InformationBlock,
+  rows: list[PivotRow],
+  columns: list[PivotColumn],
+) -> _ByMember | None:
+  """The section with one axis as its columns, for the newest period.
+
+  The axis is one every fact names, with few enough members to sit across a
+  page; the cube's first such axis, which is the one a statement is printed
+  by. An axis on which every fact names the same member is said once and
+  drawn nowhere. What is left of a fact's breakdown names a row beneath its
+  line. ``None`` when no axis fits, and the section is left to the holon.
+  """
+  if not columns:
+    return None
+  period = columns[0]
+  keys = [m.dims for row in rows for m in row.members if period.key in m.values]
+  if not keys:
+    return None
+  shared = set(keys[0]).intersection(*map(set, keys[1:]))
+  varying: dict[str, set[str]] = defaultdict(set)
+  for key in keys:
+    for axis, member in key:
+      if (axis, member) not in shared:
+        varying[axis].add(member)
+  order = [axis.qname for axis in block.axes]
+  fits = [
+    axis
+    for axis, members in varying.items()
+    if len(members) <= MAX_MEMBER_COLUMNS
+    and axis in order
+    and all(axis in dict(key) for key in keys)
+    and all(member in model.concepts for member in members)
+  ]
+  if not fits:
+    return None
+  axis = min(fits, key=order.index)
+
+  # Parts before the whole they add up to, as a statement prints its columns.
+  tree = _member_trees(model).get(axis, {})
+  ranked: list[str] = []
+
+  def walk(member: str) -> None:
+    for child in tree.get(member, []):
+      walk(child)
+    if member not in ranked:
+      ranked.append(member)
+
+  children = {c for kids in tree.values() for c in kids}
+  for top in [m for m in tree if m not in children]:
+    walk(top)
+  members = sorted(
+    varying[axis], key=lambda m: (ranked.index(m) if m in ranked else len(ranked), m)
+  )
+
+  def name(pair: tuple[str, str]) -> str:
+    concept = model.concepts.get(pair[1])
+    if concept is not None:
+      return _plain(label_for(concept, pair[1]))
+    return pair[1]
+
+  # The table's own machinery is not a line of the statement.
+  machinery = {cube.qname for cube in block.hypercubes}
+  for declared in block.axes:
+    machinery.update((declared.qname, *declared.members))
+    if declared.domain:
+      machinery.add(declared.domain)
+  lines: list[_Line] = []
+  for row in rows:
+    if row.abstract:
+      if row.qname in machinery:
+        continue
+      lines.append(_Line(label=row.label, depth=row.depth, strong=True))
+      continue
+    beneath: dict[str, _Line] = {}
+    for member in row.members:
+      fact = member.values.get(period.key)
+      if fact is None:
+        continue
+      held = dict(member.dims)
+      rest = [p for p in member.dims if p not in shared and p[0] != axis]
+      label = " | ".join(name(p) for p in rest)
+      line = beneath.get(label)
+      if line is None:
+        line = _Line(
+          label=label or row.label,
+          depth=row.depth + (1 if label else 0),
+          strong=row.total and not label,
+          negated=row.negated,
+          cells=[None] * len(members),
+        )
+        beneath[label] = line
+      line.cells[members.index(held[axis])] = fact
+    if "" not in beneath and beneath:
+      lines.append(_Line(label=row.label, depth=row.depth, strong=row.total))
+    lines += sorted(beneath.values(), key=lambda line: line.label != row.label)
+  # A heading with nothing stated beneath it says nothing.
+  kept: list[_Line] = []
+  for index, line in enumerate(lines):
+    if line.cells or any(
+      later.cells
+      for later in lines[index + 1 :]
+      if later.depth > line.depth or not later.strong
+    ):
+      kept.append(line)
+  pruned: list[_Line] = []
+  for index, line in enumerate(kept):
+    following = kept[index + 1] if index + 1 < len(kept) else None
+    if not line.cells and (following is None or following.depth <= line.depth):
+      continue
+    pruned.append(line)
+  shallowest = min((line.depth for line in pruned), default=0)
+  for line in pruned:
+    line.depth -= shallowest
+  return _ByMember(
+    axis=axis,
+    heads=[name((axis, member)) for member in members],
+    lines=pruned[:MAX_ROWS],
+    shared=[
+      f"{name(pair)} ({_plain(label_for(model.concepts.get(pair[0]), pair[0]))})"
+      for pair in sorted(shared)
+    ],
+    period=period.label,
+    other_periods=len(columns) - 1,
+  )
 
 
 # -- values --------------------------------------------------------------------
@@ -670,7 +842,25 @@ def _section_markdown(
   labels: dict[str, str],
 ) -> list[str]:
   out = [f'<a id="{section.slug}"></a>', "", f"## {section.title}", ""]
-  if section.rows and section.columns:
+  table = section.by_member
+  if table is not None:
+    out += [
+      f"| {table.period} | {' | '.join(_escape(h) for h in table.heads)} |",
+      "|---|" + "---:|" * len(table.heads),
+    ]
+    defined = []
+    for line in table.lines:
+      text = _escape(line.label)
+      label = "&nbsp;&nbsp;" * line.depth + (f"**{text}**" if line.strong else text)
+      cells = " | ".join(
+        _linked(fact, fact_nodes, labels, defined, negated=line.negated)
+        for fact in line.cells or [None] * len(table.heads)
+      )
+      out.append(f"| {label} | {cells} |")
+    out.append("")
+    if defined:
+      out += [*defined, ""]
+  elif section.rows and section.columns:
     header = " | ".join(c.label for c in section.columns)
     out += [
       f"| | {header} |",
@@ -701,7 +891,25 @@ def _section_markdown(
     notes.append(
       f"The table stops at {MAX_ROWS} rows; the section continues in the holon."
     )
-  if section.dimensional:
+  if table is not None:
+    notes.append(
+      "Every value in this section belongs to a breakdown, so the table is "
+      f"drawn by `{table.axis}`, a column for each member."
+    )
+    if table.shared:
+      notes.append(f"Every value is also: {'; '.join(table.shared)}.")
+    if table.other_periods:
+      notes.append(
+        f"{_count(table.other_periods, 'other period')} of this section "
+        f"{'is' if table.other_periods == 1 else 'are'} in the holon."
+      )
+    left = section.facts - len(section.shown)
+    if left > 0:
+      notes.append(
+        f"{_count(left, 'further fact')} of this section "
+        f"{'is' if left == 1 else 'are'} in the holon's `#scene` graph."
+      )
+  elif section.dimensional:
     axes = ", ".join(f"`{a}`" for a in section.axes[:6])
     more = f" and {len(section.axes) - 6} more" if len(section.axes) > 6 else ""
     notes.append(

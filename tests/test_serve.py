@@ -2142,6 +2142,11 @@ async def test_server_lists_and_calls_tools(
     listed = await client.list_tools()
     names = {t.name for t in listed.tools}
     assert names == {
+      "start_report",
+      "add_section",
+      "add_facts",
+      "remove_facts",
+      "check_report",
       "list_filings",
       "search_filings",
       "load_filing",

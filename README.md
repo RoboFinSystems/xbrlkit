@@ -16,7 +16,7 @@ It is a command line, a Python library and a local MCP server. Reports render in
 | Ask questions of a filing from an MCP client | `uvx --from "xbrlkit[mcp]@latest" xbrlkit serve` |
 | Save a filing as one portable file | `xbrlkit fetch --ticker NVDA` |
 | Turn that file into Markdown or Excel | `xbrlkit databook <file>` · `xbrlkit workbook <file>` |
-| Build a report from your own numbers, and check it | `build_report` · `check_report` |
+| Build a report from your own numbers, and check it | `build_report` · `ReportDraft` · `check_report` |
 
 ## Quick Start
 
@@ -300,6 +300,16 @@ result.ok, result.to_dict()["problems"]  # (True, [])
 
 The model that comes back is the same one a filing parses into, so it
 serializes, serves and renders like one.
+
+A long report is read a page at a time, not sent whole. A `ReportDraft`
+(`xbrlkit.draft`) keeps the rows and rebuilds the model as tables are added:
+a table states its date, unit, scale and source once and then gives its
+columns and rows as printed, a column can be a member of an axis, and a
+section can take its lines and axes from a loaded taxonomy.
+`check_report(model, dimensional=True)` then foots every column. The local
+server drives the same thing as tools (`start_report`, `add_section`,
+`add_facts`): see
+[`serve/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serve/README.md#authoring-a-report).
 
 ## Development
 
