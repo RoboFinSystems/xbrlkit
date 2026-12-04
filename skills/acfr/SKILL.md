@@ -27,9 +27,8 @@ and the Statement of Activities. Fund statements and notes are not covered.
 ## What you need
 
 - **xbrlkit newer than 0.28.0.** That release drops a row that places a line
-  under a subtotal the page does not print, which this skill depends on. Until
-  a newer release is on PyPI, install from the repository
-  (`git+https://github.com/RoboFinSystems/xbrlkit`). Without the MCP server,
+  under a subtotal the page does not print, which this skill depends on.
+  Without the MCP server,
   the tools' own functions are in `xbrlkit.serve.drafts` (`start_report`,
   `add_section`, `add_facts`, `check_report`), with loading,
   `resolve_element`, `statement` and `export_filing` in
@@ -253,8 +252,6 @@ When the draft checks clean and is written as a holon:
 uvx --from 'xbrlkit>0.28.0' python roll_up.py \
   --framework <path to>/frameworks/rs-acfr <report>.holon.jsonld
 ```
-
-(Until that release is out, `--from git+https://github.com/RoboFinSystems/xbrlkit`.)
 
 Any Python that has xbrlkit installed runs it. `--column` picks another
 column (`governmental`, `business`, `component`); check each one the report
