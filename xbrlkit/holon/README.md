@@ -87,7 +87,9 @@ in the literature this draws on, so, for the avoidance of doubt:
   `rs:Report` node in `#scene` *is* that report IRI.
 - **The vocabulary** is `https://robosystems.ai/vocab/` (`rs:`), with XBRL's
   own terms where XBRL has them (`xbrli:`, `xlink:`, `link:`), SKOS for labels
-  and PROV-O for provenance.
+  and PROV-O for provenance. Each `rs:` IRI resolves to its definition, and the
+  [vocabulary index](https://robosystems.ai/vocab) lists them all. A term that stands for an
+  XBRL label role, or for another standard's term, links to it.
 - **Each document binds its own prefixes**, from the namespaces its concepts,
   their declared types and its units actually use. A `us-gaap` concept is
   addressed in the taxonomy year the filing used.
