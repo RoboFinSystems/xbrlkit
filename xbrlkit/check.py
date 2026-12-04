@@ -170,6 +170,7 @@ def check_report(
   _balance(best, result, dimensional)
   if sum_members:
     _sum_members(model, best, result)
+    _sum_typed(best, result)
   return result
 
 
@@ -435,6 +436,53 @@ def _sum_members(
             },
           )
         )
+
+
+def _sum_typed(best: dict[tuple[Any, ...], XbrlFact], result: CheckResult) -> None:
+  """A value against the named breakdowns beneath it: where facts name values
+  on a typed axis (a function, a fund) and a fact at the same coordinate names
+  none, that fact is their total."""
+  typed = {
+    d.axis_qname for fact in best.values() for d in fact.dims if not d.is_explicit
+  }
+  if not typed:
+    return
+  totals = _totals(best, dimensional=True)
+  for concept, by_at in totals.items():
+    parts: dict[tuple[str, At], list[XbrlFact]] = defaultdict(list)
+    for (period_id, unit, dims), fact in by_at.items():
+      for axis in typed & {a for a, _ in dims}:
+        rest = tuple(pair for pair in dims if pair[0] != axis)
+        parts[(axis, (period_id, unit, rest))].append(fact)
+    for (axis, at), terms in parts.items():
+      total = by_at.get(at)
+      if total is None or total.numeric_value is None:
+        continue
+      result.members_checked += 1
+      computed = sum(t.numeric_value or 0.0 for t in terms)
+      difference = total.numeric_value - computed
+      if abs(difference) <= tolerance(total.decimals):
+        result.members_summed += 1
+        continue
+      detail: dict[str, Any] = {
+        "concept": concept,
+        "axis": axis,
+        "period": at[0],
+        "reported": total.numeric_value,
+        "computed": computed,
+        "difference": difference,
+        "members_counted": len(terms),
+      }
+      if at[2]:
+        detail["breakdown"] = _breakdown(at[2])
+      result.problems.append(
+        Problem(
+          "members_do_not_sum",
+          f"{concept} is reported as {total.numeric_value:g} and the "
+          f"{len(terms)} values named on {axis} sum to {computed:g}.",
+          detail,
+        )
+      )
 
 
 __all__ = ("CheckResult", "Problem", "check_report", "precision", "tolerance")

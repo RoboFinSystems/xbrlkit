@@ -315,6 +315,32 @@ def test_a_typed_axis_names_a_breakdown_the_taxonomy_leaves_open() -> None:
   assert {d.typed_value for f in back.facts for d in f.dims if d.typed_value} == funds
 
 
+def test_a_total_is_checked_against_the_named_breakdowns_beneath_it() -> None:
+  def funds(general: float) -> Table:
+    return Table(
+      end=JUNE,
+      dims={UNIT_AXIS: "tx:Governmental"},
+      columns=[Column(concept="tx:Cash")],
+      rows=[
+        Row(label="General Fund", typed_dims={FUND_AXIS: "General"}, values=[general]),
+        Row(label="Capital Fund", typed_dims={FUND_AXIS: "Capital"}, values=[30]),
+        Row(label="Total", values=[100]),
+      ],
+    )
+
+  draft = _draft()
+  draft.add_table(funds(70))
+  verdict = draft.check()
+  assert verdict.ok and verdict.members_summed == 1
+
+  draft.add_table(funds(75))
+  problem = next(p for p in draft.check().problems)
+  assert problem.code == "members_do_not_sum"
+  assert problem.detail["axis"] == FUND_AXIS
+  assert problem.detail["difference"] == -5
+  assert problem.detail["breakdown"] == {UNIT_AXIS: "tx:Governmental"}
+
+
 def test_a_draft_saves_and_resumes_and_its_holon_conforms() -> None:
   draft = _draft()
   draft.add_table(_page())
