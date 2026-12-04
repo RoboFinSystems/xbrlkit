@@ -9,7 +9,8 @@ description: >-
   choose what to load, and pick the tool that answers the question. For a
   results filing from India's National Stock Exchange use the nse-filings
   skill; to compare margins with a public peer use margin-vs-public-peer; to
-  turn a PDF or a workbook into a report use author-report.
+  turn a PDF or a workbook into a report use author-report; for a
+  government's annual comprehensive financial report use acfr.
 metadata:
   lane: use
   requires: "xbrlkit"

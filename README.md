@@ -141,6 +141,8 @@ npx skills add RoboFinSystems/xbrlkit
 | --- | --- |
 | `xbrlkit` | Connecting the MCP server, and which tool answers which question |
 | `nse-filings` | Loading a results filing from India's National Stock Exchange |
+| `author-report` | Turning a PDF or a workbook into a checked report, a page at a time |
+| `acfr` | Drafting a government's ACFR against GASB's taxonomy, and making it comparable with others |
 | `margin-vs-public-peer` | Comparing a company's margins with a public peer's 10-K, from the [Harbinger FinLab skill library](https://harbinger.finance/skills) |
 
 The skills install instructions only. The MCP server is connected separately, as
