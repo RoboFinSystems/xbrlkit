@@ -126,6 +126,26 @@ the answer's `read_from` says which copy you have; `--pure` parses from EDGAR
 instead. The tool table, the switches and where exports go are in
 [`serve/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serve/README.md).
 
+### Skills for an assistant
+
+The repository ships [agent skills](https://github.com/RoboFinSystems/xbrlkit/tree/main/skills):
+instructions an assistant loads when the job comes up. Install them into Claude
+Code, Cursor, Codex or another agent with the open
+[`skills`](https://github.com/vercel-labs/skills) CLI:
+
+```bash
+npx skills add RoboFinSystems/xbrlkit
+```
+
+| Skill | What it is for |
+| --- | --- |
+| `xbrlkit` | Connecting the MCP server, and which tool answers which question |
+| `nse-filings` | Loading a results filing from India's National Stock Exchange |
+| `margin-vs-public-peer` | Comparing a company's margins with a public peer's 10-K, from the [Harbinger FinLab skill library](https://harbinger.finance/skills) |
+
+The skills install instructions only. The MCP server is connected separately, as
+in the section above.
+
 ### Convert a filing
 
 `build` and `fetch` write a filing as a file; `--format` picks which.
@@ -158,26 +178,6 @@ Each format is described in
 [`serialize/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serialize/README.md),
 and the holon itself in
 [`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md).
-
-### Skills for an assistant
-
-The repository ships [agent skills](https://github.com/RoboFinSystems/xbrlkit/tree/main/skills):
-instructions an assistant loads when the job comes up. Install them into Claude
-Code, Cursor, Codex or another agent with the open
-[`skills`](https://github.com/vercel-labs/skills) CLI:
-
-```bash
-npx skills add RoboFinSystems/xbrlkit
-```
-
-| Skill | What it is for |
-| --- | --- |
-| `xbrlkit` | Connecting the MCP server, and which tool answers which question |
-| `nse-filings` | Loading a results filing from India's National Stock Exchange |
-| `margin-vs-public-peer` | Comparing a company's margins with a public peer's 10-K, from the [Harbinger FinLab skill library](https://harbinger.finance/skills) |
-
-The skills install instructions only. The MCP server is connected separately, as
-above.
 
 ### NSE financial results filings
 
