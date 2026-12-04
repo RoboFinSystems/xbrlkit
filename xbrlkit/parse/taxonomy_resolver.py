@@ -18,6 +18,10 @@ filing. Arelle keeps the entry point's address in the filing's folder and looks
 there for everything the entry point reaches by relative path, so the catalog
 rewrites each of those paths to the cached file. A miss is silent in Arelle,
 which is why :meth:`Resolution.check` counts the taxonomy's concepts afterwards.
+A fact left with no concept is silent too. It can mean that the chosen package
+does not fit the filing, or that the cached copy has changed, so the check
+refuses that as well.
+:func:`undefined_facts` finds those facts, for the check and for the session.
 
 The resolver stays out of the way of a setup made by hand: packages the caller
 gives, a package the filing sits inside, a schema already beside the filing, an
@@ -46,6 +50,8 @@ from xbrlkit.config import CONFIG, Config
 from xbrlkit.parse import nse_registry, taxonomy_cache
 from xbrlkit.parse.nse_registry import Taxonomy
 from xbrlkit.parse.taxonomy_cache import ADD_COMMAND, TaxonomyError
+
+LIST_COMMAND = "xbrlkit cache taxonomy list"
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +89,8 @@ class Resolution:
 
   def check(self, mx: Any) -> None:
     """Raise :class:`TaxonomyError` unless the loaded model holds every concept
-    of the chosen taxonomy. A fact the taxonomy does not declare does not refuse
-    a load."""
+    of the chosen taxonomy and every fact the filing tags has its concept. A
+    load the resolver added nothing to is not checked."""
     if self.taxonomy is None:
       return
     loaded = {(q.namespaceURI, q.localName) for q in mx.qnameConcepts}
@@ -97,6 +103,49 @@ class Resolution:
         "refused. If the cached copy has been changed, move its folder away and "
         f"run: {ADD_COMMAND} <zip>"
       )
+    undefined = undefined_facts(mx)
+    if undefined:
+      names = list(dict.fromkeys(tagged_name(f) for f in undefined))
+      more = len(names) - 3
+      shown = ", ".join(names[:3]) + (f" (+{more} more names)" if more > 0 else "")
+      one = len(undefined) == 1
+      raise TaxonomyError(
+        f"{self.source} loaded against {self.taxonomy.title}, but "
+        f"{len(undefined)} {'fact' if one else 'facts'} it tags "
+        f"{'has' if one else 'have'} no concept there: {shown}. This can mean "
+        "that the chosen package does not fit the filing, or that the cached "
+        "copy has changed, so the load is refused. Check the "
+        "namespace and the schemaRef the filing declares against the registered "
+        f"records ({LIST_COMMAND}). If the cached copy has been changed, move its "
+        f"folder away and run: {ADD_COMMAND} <zip>"
+      )
+
+
+def undefined_facts(mx: Any) -> list[Any]:
+  """The facts Arelle read with no concept behind them.
+
+  An inline fact without a concept is reported and left out of the model's
+  facts, so the inline documents are walked for them; an instance element
+  lands in ``undefinedFacts``.
+  """
+  undefined = list(getattr(mx, "undefinedFacts", ()))
+  for html in getattr(mx, "ixdsHtmlElements", ()):
+    ix = html.modelDocument.ixNStag
+    tags = (ix + "nonNumeric", ix + "nonFraction", ix + "fraction")
+    undefined += [f for f in html.iterdescendants(*tags) if f.concept is None]
+  return undefined
+
+
+def tagged_name(fact: Any) -> str:
+  """The name a fact was tagged with: an inline fact names its concept, an
+  instance element is one."""
+  name = fact.get("name")
+  if name:
+    return name
+  qname = getattr(fact, "qname", None)
+  if qname is None:
+    return "(no name)"
+  return f"{qname.prefix}:{qname.localName}" if qname.prefix else qname.localName
 
 
 @contextmanager

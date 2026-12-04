@@ -168,7 +168,7 @@ from xbrlkit.parse import close, load_model, registry_packages
 
 with registry_packages("filing.xml") as resolved:
   mx = load_model("filing.xml", packages=resolved.packages)
-resolved.check(mx)  # refuses a load that did not find the taxonomy
+resolved.check(mx)  # refuses a missed taxonomy, or facts left undefined
 close(mx.modelManager.cntlr)
 ```
 
@@ -204,8 +204,10 @@ folder, so the catalog rewrites that path and every path the entry point reaches
 by relative reference to the cached file, and remaps a bare
 `xbrl-instance-2003-12-31.xsd` import to xbrl.org where a taxonomy has one.
 `resolved.check` then requires every concept the taxonomy declares to be in the
-model, because a path missed here would be silent. A fact the taxonomy does not
-declare does not refuse the load.
+model, because a path missed here would be silent, and every fact the filing
+tags to have its concept. A fact left undefined can mean that the chosen
+package does not fit the filing, or that the cached copy has changed, so the
+load is refused with up to three of their names. Loads the resolver adds nothing to are not checked.
 
 **Adding a taxonomy** is a record in `nse_registry.py`: the archive and its
 hash, the zip and folder inside it, the entry file, and the `schemaRef` names

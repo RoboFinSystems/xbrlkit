@@ -1832,17 +1832,12 @@ def _is_package_archive(archive: Path) -> bool:
 
 
 def _undefined_facts(mx: Any) -> dict[str, int]:
-  """The facts Arelle read with no concept behind them, counted by prefix.
+  """The facts Arelle read with no concept behind them, counted by prefix:
+  :func:`~xbrlkit.parse.taxonomy_resolver.undefined_facts`, the ones a registry
+  load's check refuses."""
+  from xbrlkit.parse.taxonomy_resolver import undefined_facts
 
-  An inline fact without a concept is reported and left out of the model's
-  facts, so the inline documents are walked for them; an instance element
-  lands in ``undefinedFacts``.
-  """
-  undefined = list(getattr(mx, "undefinedFacts", ()))
-  for html in getattr(mx, "ixdsHtmlElements", ()):
-    ix = html.modelDocument.ixNStag
-    tags = (ix + "nonNumeric", ix + "nonFraction", ix + "fraction")
-    undefined += [f for f in html.iterdescendants(*tags) if f.concept is None]
+  undefined = undefined_facts(mx)
   return dict(Counter(_tag_prefix(f) for f in undefined).most_common())
 
 
