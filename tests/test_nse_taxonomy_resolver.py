@@ -264,14 +264,43 @@ class TestLoads:
     assert _snapshot(folder) == before
     assert not package.exists()
 
-  def test_a_stray_undefined_fact_does_not_refuse_the_load(
+  def test_an_undefined_fact_refuses_the_load(
     self, cached: MiniArchive, tmp_path: Path
   ) -> None:
-    """It is left as it was: Arelle keeps an instance element with no concept in
-    ``undefinedFacts``, outside the facts ``parse_report`` counts."""
+    """Arelle keeps an instance element with no concept in ``undefinedFacts``,
+    outside the facts ``parse_report`` counts, so the check refuses it: the
+    chosen package may not fit the filing (#147)."""
     report = _write(
       tmp_path / "filings",
-      filing(INDAS_2020, "2020-03-31", concepts=("Revenue", "NotDeclared")),
+      filing(
+        INDAS_2020,
+        "2020-03-31",
+        concepts=("Revenue", "NotDeclared", "AlsoNot", "NorThis", "NorThat"),
+      ),
+    )
+
+    with pytest.raises(TaxonomyError) as excinfo:
+      _load(report, tmp_path)
+
+    message = str(excinfo.value)
+    assert "filing.xml" in message
+    assert "4 facts " in message
+    names = ("NotDeclared", "AlsoNot", "NorThis", "NorThat")
+    assert sum(f"in-bse-fin:{name}" in message for name in names) == 3
+    assert cached.taxonomy("indas-2020-03-31").title in message
+    assert "namespace" in message and "schemaRef" in message
+    assert "cache taxonomy add <zip>" in message
+
+  def test_an_undefined_fact_with_the_schema_beside_the_filing_still_loads(
+    self, mini: MiniArchive, tmp_path: Path
+  ) -> None:
+    """A setup made by hand is not the registry's choice: left as it was."""
+    folder = tmp_path / "filings"
+    for relative, content in taxonomy_files(mini.taxonomy("indas-2020-03-31")).items():
+      (folder / relative).parent.mkdir(parents=True, exist_ok=True)
+      (folder / relative).write_text(content, encoding="utf-8")
+    report = _write(
+      folder, filing(INDAS_2020, "2020-03-31", concepts=("Revenue", "NotDeclared"))
     )
 
     loaded = _load(report, tmp_path)

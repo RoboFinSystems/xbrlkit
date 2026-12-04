@@ -368,3 +368,89 @@ class TestCallers:
     assert names == ["IndASOnly", "Revenue"]
     document = json.loads((tmp_path / "out" / "report.oim.json").read_text())
     assert document["facts"]
+
+
+class TestUndefinedFacts:
+  """A registry-selected load that leaves a fact without its concept can mean
+  the chosen package does not fit the filing, and is refused (#147)."""
+
+  def test_a_fact_the_chosen_family_does_not_declare_is_refused(
+    self, cached: MiniCapmkt, tmp_path: Path
+  ) -> None:
+    # An NBFC filing that also tags a concept only the IndAS taxonomy declares.
+    report = _write(
+      tmp_path / "filings",
+      capmkt_filing("NBFC", "2026-01-31", concepts=("Revenue", "IndASOnly")),
+    )
+    taxonomy = cached.taxonomy("NBFC", "2026-01-31")
+
+    with pytest.raises(TaxonomyError) as excinfo:
+      _load(report, tmp_path)
+
+    message = str(excinfo.value)
+    assert "filing.xml" in message
+    assert "1 fact " in message
+    assert "in-capmkt:IndASOnly" in message
+    assert taxonomy.title in message
+    assert "namespace" in message and "schemaRef" in message
+    assert f"{ADD_COMMAND} <zip>" in message
+
+  def test_a_filing_that_fits_its_family_loads_as_before(
+    self, cached: MiniCapmkt, tmp_path: Path
+  ) -> None:
+    report = _write(tmp_path / "filings", capmkt_filing("NBFC", "2026-01-31"))
+
+    taxonomy, defined, undefined, errors = _load(report, tmp_path)
+
+    assert taxonomy == cached.taxonomy("NBFC", "2026-01-31")
+    assert defined == ["NBFCOnly", "Revenue"]
+    assert undefined == 0 and errors == []
+
+  def test_the_session_refuses_it_with_the_message(
+    self, cached: MiniCapmkt, tmp_path: Path
+  ) -> None:
+    report = _write(
+      tmp_path / "filings",
+      capmkt_filing("Banking", "2025-01-31", concepts=("Revenue", "NBFCOnly")),
+    )
+    session = FilingSession(Config(arelle_offline=True))
+    try:
+      with pytest.raises(SourceError) as excinfo:
+        session.load(str(report))
+    finally:
+      session.close()
+
+    message = str(excinfo.value)
+    assert "in-capmkt:NBFCOnly" in message
+    assert cached.taxonomy("Banking", "2025-01-31").title in message
+
+  def test_the_cli_build_refuses_it(
+    self, cached: MiniCapmkt, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    text = capmkt_filing("IndAS", "2026-01-31", concepts=("Revenue", "BankingOnly"))
+
+    def download(client: Any, cik: str, accession: str, into: Path) -> Path:
+      return _write(into, text)
+
+    monkeypatch.setattr(cli, "download_filing", download)
+    monkeypatch.setattr(cli, "load_model", partial(load_model, offline=True))
+    client = SimpleNamespace(
+      config=Config(arelle_offline=True),
+      get_filing_ref=lambda cik, accession: SimpleNamespace(
+        form="RESULTS", filing_date="2025-07-01"
+      ),
+      company_info=lambda cik: SimpleNamespace(
+        cik="0000000042", name="Made Up", ein=None, ticker=None
+      ),
+    )
+
+    with pytest.raises(TaxonomyError, match="in-capmkt:BankingOnly"):
+      cli._build_one(
+        client,  # type: ignore[arg-type]
+        "42",
+        "0000000042-25-000001",
+        tmp_path / "out" / "report.json",
+        tmp_path / "arelle",
+        "holon",
+      )
+    assert not (tmp_path / "out").exists()
