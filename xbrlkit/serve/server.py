@@ -23,6 +23,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -30,8 +31,10 @@ import anyio
 from pydantic import Field
 
 from xbrlkit import __version__
+from xbrlkit.author import ConceptRow, LineRow, SumRow
 from xbrlkit.config import DEFAULT_USER_AGENT
-from xbrlkit.serve import tools
+from xbrlkit.draft import Table
+from xbrlkit.serve import drafts, tools
 from xbrlkit.serve.session import FilingSession, SourceError
 from xbrlkit.view import DEFAULT_VIEWER, ViewerHost
 
@@ -126,6 +129,24 @@ tools read the whole document, each is a section of the same text, under \
 read_text pages it. describe_filing's items_note says which way in applies; \
 reading the tagged text alone, it is documents and read_document. An exhibit \
 loaded on its own, by its URL, reads as a document with no filing around it.
+
+AUTHORING A REPORT
+- A document whose numbers are not yet data (a PDF, a workbook) becomes a \
+report here: start_report names it, add_section gives it its statements, and \
+add_facts adds one page at a time, as printed. Nothing is typed twice: a table \
+states its date, unit, scale and source once, then its columns and rows.
+- Load the taxonomy first when there is one (a taxonomy zip or entry point \
+loads with load_filing) and pass its id to start_report. resolve_element on \
+the taxonomy finds each line's concept; add_section with a `role` takes that \
+statement's lines and axes from it. A column of a statement is a member of \
+one of those axes.
+- Every add_facts answers with the check on the whole draft. A total that does \
+not foot names its column and the difference: read the page again before \
+changing anything, and never alter a number to make a total agree. If the \
+document itself does not foot, say so.
+- The draft is a loaded filing under its report_id: read a page back with \
+statement or information_block and compare it with the document, then \
+export_filing writes the holon, the workbook or the DataBook.
 
 RECORDS (XML filings)
 - records returns the form's own tables — a Form 4's transactions and \
@@ -934,6 +955,254 @@ def build_server(
         )
       )
     return run(lambda: tools.export_filing(session.get(filing), format, export_dir))
+
+  @server.tool(
+    name="start_report",
+    description=(
+      "Begin authoring a report from a document you are reading: a PDF or a "
+      "workbook whose numbers are not yet data. Names the report and who it "
+      "is about. `taxonomy` is the id of a taxonomy loaded with load_filing "
+      "(a taxonomy zip or entry point loads like a filing): its concepts are "
+      "then used as they stand, found with resolve_element, and add_section "
+      "can take a statement's layout and axes from it. The draft is saved "
+      f"under {export_dir}/drafts after every change; `resume` picks a saved "
+      "one up. Once it holds a fact it is a loaded filing under its "
+      "report_id, so statement, information_block, fact_grid and "
+      "export_filing (holon, workbook, databook) all read it."
+    ),
+    structured_output=False,
+  )
+  def start_report(
+    report_id: Annotated[
+      str, Field(description="An id for the report, e.g. `nyc-acfr-fy2026`.")
+    ],
+    entity_name: Annotated[
+      str | None, Field(description="Who the report is about.")
+    ] = None,
+    entity_identifier: Annotated[
+      str | None,
+      Field(description="The entity's identifier (an LEI, a tax id, a CIK)."),
+    ] = None,
+    entity_scheme: Annotated[
+      str | None, Field(description="The URI of the scheme that identifier is under.")
+    ] = None,
+    period_end: Annotated[
+      date | None, Field(description="The last day the report covers.")
+    ] = None,
+    form: Annotated[
+      str | None, Field(description="What the report is, e.g. `ACFR`.")
+    ] = None,
+    taxonomy: Annotated[
+      str | None, Field(description="A loaded taxonomy's id, from list_filings.")
+    ] = None,
+    attributed_to: Annotated[
+      str | None, Field(description="Who or what is reading the values.")
+    ] = None,
+    namespaces: Annotated[
+      dict[str, str] | None,
+      Field(description="Prefix to namespace URI, for concepts of the reporter's own."),
+    ] = None,
+    sum_members: Annotated[
+      bool,
+      Field(
+        description=(
+          "Also check each member against the members the taxonomy nests "
+          "beneath it (a total column against the columns it adds up). Only "
+          "where the taxonomy's member tree is a sum."
+        )
+      ),
+    ] = False,
+    resume: Annotated[
+      bool, Field(description="Go on with the saved draft of this report_id.")
+    ] = False,
+  ) -> str:
+    return run(
+      lambda: drafts.start_report(
+        session,
+        export_dir,
+        report_id=report_id,
+        entity_name=entity_name or report_id,
+        entity_identifier=entity_identifier,
+        entity_scheme=entity_scheme,
+        period_end=period_end,
+        form=form,
+        taxonomy=taxonomy,
+        attributed_to=attributed_to,
+        namespaces=namespaces,
+        sum_members=sum_members,
+        resume=resume,
+      )
+    )
+
+  @server.tool(
+    name="add_section",
+    description=(
+      "Add a statement or a table to a draft. With `role`, the section is "
+      "one role of the draft's taxonomy (its URI, its id, or a part of its "
+      "name only one role has): the lines, their order and the axes are the "
+      "taxonomy's, and the answer lists the axes and members a fact may "
+      "name. `lines` then holds only the reporter's own lines, each with the "
+      "`parent` it sits under. With `name`, the section is your own and "
+      "`lines` is all of it, top to bottom. `sums` are the totals to check: "
+      "one row per term, with `group` naming a second way of reaching a "
+      "total (net position as assets less liabilities). A taxonomy that "
+      "ships no calculations needs them given here, or nothing foots. "
+      "`concepts` declares concepts of the reporter's own first."
+    ),
+    structured_output=False,
+  )
+  def add_section(
+    role: Annotated[
+      str | None, Field(description="A role of the draft's taxonomy to adopt.")
+    ] = None,
+    name: Annotated[
+      str | None, Field(description="The title of a section of your own.")
+    ] = None,
+    block_type: Annotated[
+      str | None,
+      Field(
+        description=(
+          "For a section of your own: balance_sheet, income_statement, "
+          "cash_flow_statement or equity_statement; omit for any other table."
+        )
+      ),
+    ] = None,
+    head: Annotated[
+      str | None,
+      Field(description="An abstract concept the section's top lines hang from."),
+    ] = None,
+    lines: Annotated[
+      list[LineRow] | None,
+      Field(
+        description=(
+          "Lines in order: `concept`, the `parent` it sits under, and a "
+          "`weight` (1 adds, -1 subtracts) to make it a term of its parent."
+        )
+      ),
+    ] = None,
+    sums: Annotated[
+      list[SumRow] | None,
+      Field(description="Totals to check: `total`, `term`, `weight`, `group`."),
+    ] = None,
+    concepts: Annotated[
+      list[ConceptRow] | None,
+      Field(
+        description=(
+          "Concepts the taxonomy does not have: `qname`, `label`, `kind`, "
+          "`period_type`, `balance`, `abstract`."
+        )
+      ),
+    ] = None,
+    report: Annotated[
+      str | None, Field(description="The draft's report_id; omit with one draft.")
+    ] = None,
+  ) -> str:
+    return run(
+      lambda: drafts.add_section(
+        session,
+        export_dir,
+        report=report,
+        role=role,
+        name=name,
+        block_type=block_type,
+        head=head,
+        lines=lines,
+        sums=sums,
+        concepts=concepts,
+      )
+    )
+
+  @server.tool(
+    name="add_facts",
+    description=(
+      "Add one page or table of a document to a draft, as printed. `table` "
+      "states what the page shares once: `end` (and `start` for a flow), "
+      '`unit`, `scale` (1000 for "in thousands"; values are sent as '
+      "printed), `source` (`report.pdf#page=3`, "
+      "`book.xlsx#sheet=BS`), and any `dims` every cell carries. `columns` "
+      "are the page's columns, each with the `dims` (axis to member) or "
+      "`typed_dims` (axis to a name) it stands for, or its own `end`. `rows` "
+      "are the printed lines: `concept`, `label` (the line's wording, kept "
+      "as the source), and `values` in column order, null for a dash. Where "
+      "the rows are the breakdown and the columns are the concepts, put "
+      "`concept` on each column and the row's member in its `dims` or "
+      "`typed_dims`. A value carries the sign of its concept. All of a table "
+      "is added or none: a cell that cannot be placed is named and nothing "
+      "changes. A cell at a coordinate already held replaces it, which is how "
+      "a misread value is corrected. The answer is the check on the whole "
+      "draft: every total against its terms, column by column."
+    ),
+    structured_output=False,
+  )
+  def add_facts(
+    table: Annotated[Table, Field(description="The page or table, as printed.")],
+    concepts: Annotated[
+      list[ConceptRow] | None,
+      Field(description="Concepts of the reporter's own to declare first."),
+    ] = None,
+    report: Annotated[
+      str | None, Field(description="The draft's report_id; omit with one draft.")
+    ] = None,
+  ) -> str:
+    return run(
+      lambda: drafts.add_facts(
+        session, export_dir, table=table, report=report, concepts=concepts
+      )
+    )
+
+  @server.tool(
+    name="remove_facts",
+    description=(
+      "Take back one add_facts call: every fact its table added, by the "
+      "`batch` number that call returned. To correct single values, send "
+      "the rows again with add_facts instead."
+    ),
+    structured_output=False,
+  )
+  def remove_facts(
+    batch: Annotated[int, Field(description="The batch number add_facts returned.")],
+    report: Annotated[
+      str | None, Field(description="The draft's report_id; omit with one draft.")
+    ] = None,
+  ) -> str:
+    return run(
+      lambda: drafts.remove_facts(session, export_dir, batch=batch, report=report)
+    )
+
+  @server.tool(
+    name="check_report",
+    description=(
+      "One verdict on a loaded filing or a draft: every fact resolves, "
+      "duplicate facts agree, every calculation foots, and the balance sheet "
+      "balances where the taxonomy names the pair. `dimensional` foots each "
+      "breakdown as well as the consolidated values, column by column; a "
+      "filing's breakdowns often carry a total whose terms sit elsewhere, so "
+      "expect differences on one. `sum_members` adds each member up from the "
+      "members beneath it. `require_source` fails a fact that does not say "
+      "where it was read."
+    ),
+    structured_output=False,
+  )
+  def check_report(
+    filing: Filing = None,
+    dimensional: Annotated[
+      bool, Field(description="Foot every breakdown, not only the totals.")
+    ] = True,
+    sum_members: Annotated[
+      bool, Field(description="Check members against the members beneath them.")
+    ] = False,
+    require_source: Annotated[
+      bool, Field(description="Fail a fact with no source.")
+    ] = False,
+  ) -> str:
+    return run(
+      lambda: drafts.check_report(
+        session.get(filing),
+        dimensional=dimensional,
+        sum_members=sum_members,
+        require_source=require_source,
+      )
+    )
 
   @server.tool(
     name="view_filing",

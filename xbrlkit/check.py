@@ -52,6 +52,10 @@ class CheckResult:
   calculations_footed: int = 0
   # ``None`` when the report carries no pair of balance-sheet totals to compare.
   balance_checked: int | None = None
+  # Members compared against the members beneath them, and how many agreed.
+  # Zero unless the check was asked to add members up.
+  members_checked: int = 0
+  members_summed: int = 0
 
   @property
   def ok(self) -> bool:
@@ -64,6 +68,8 @@ class CheckResult:
       "calculations_checked": self.calculations_checked,
       "calculations_footed": self.calculations_footed,
       "balance_checked": self.balance_checked,
+      "members_checked": self.members_checked,
+      "members_summed": self.members_summed,
       "problems": [p.to_dict() for p in self.problems],
     }
 
@@ -94,10 +100,21 @@ def check_report(
   *,
   expected_facts: int | None = None,
   require_source: bool = False,
+  dimensional: bool = False,
+  sum_members: bool = False,
 ) -> CheckResult:
   """Check ``model``. ``expected_facts`` is how many facts the sender says it
   sent, so one a reader dropped is caught; ``require_source`` fails any fact
-  that does not say where it came from."""
+  that does not say where it came from.
+
+  By default only the consolidated values are footed, because a filing's
+  breakdowns often carry a total whose terms sit elsewhere. ``dimensional``
+  foots every breakdown as well: a total against its terms within one member,
+  column by column, which is what a statement printed in columns needs.
+  ``sum_members`` also adds members up: a member against the members the
+  report nests beneath it, such as the primary government against its
+  governmental and business-type activities. That holds only where a
+  taxonomy's member tree is a sum, so it is asked for, never assumed."""
   result = CheckResult(facts=len(model.facts))
   problems = result.problems
 
@@ -149,8 +166,10 @@ def check_report(
       )
 
   best = _agree(sound, problems)
-  _foot(model, best, result)
-  _balance(best, result)
+  _foot(model, best, result, dimensional)
+  _balance(best, result, dimensional)
+  if sum_members:
+    _sum_members(model, best, result)
   return result
 
 
@@ -206,22 +225,40 @@ def _agree(
   return best
 
 
+Dims = tuple[tuple[str, str], ...]
+At = tuple[str, str | None, Dims]
+
+
+def _dims(fact: XbrlFact) -> Dims:
+  return tuple(
+    sorted((d.axis_qname, d.member_qname or d.typed_value or "") for d in fact.dims)
+  )
+
+
 def _totals(
-  best: dict[tuple[Any, ...], XbrlFact],
-) -> dict[str, dict[tuple[str, str | None], XbrlFact]]:
-  """Concept → (period, unit) → its undimensioned numeric fact."""
-  out: dict[str, dict[tuple[str, str | None], XbrlFact]] = defaultdict(dict)
+  best: dict[tuple[Any, ...], XbrlFact], dimensional: bool = False
+) -> dict[str, dict[At, XbrlFact]]:
+  """Concept → (period, unit, breakdown) → its numeric fact. Only the
+  consolidated values, with no breakdown, unless ``dimensional``."""
+  out: dict[str, dict[At, XbrlFact]] = defaultdict(dict)
   for fact in best.values():
-    if fact.dims or fact.numeric_value is None:
+    if fact.numeric_value is None or (fact.dims and not dimensional):
       continue
-    out[fact.concept_qname][(fact.period_id, fact.unit_id)] = fact
+    out[fact.concept_qname][(fact.period_id, fact.unit_id, _dims(fact))] = fact
   return out
 
 
+def _breakdown(dims: Dims) -> dict[str, str]:
+  return dict(dims)
+
+
 def _foot(
-  model: XbrlModel, best: dict[tuple[Any, ...], XbrlFact], result: CheckResult
+  model: XbrlModel,
+  best: dict[tuple[Any, ...], XbrlFact],
+  result: CheckResult,
+  dimensional: bool = False,
 ) -> None:
-  totals = _totals(best)
+  totals = _totals(best, dimensional)
   for network in model.networks:
     if network.kind != "calculation":
       continue
@@ -230,11 +267,11 @@ def _foot(
       weight = arc.weight if arc.weight is not None else 1.0
       children[arc.from_qname].append((arc.to_qname, weight))
     for parent, terms in children.items():
-      for (period_id, unit), fact in totals.get(parent, {}).items():
+      for (period_id, unit, dims), fact in totals.get(parent, {}).items():
         computed = 0.0
         present = 0
         for child, weight in terms:
-          term = totals.get(child, {}).get((period_id, unit))
+          term = totals.get(child, {}).get((period_id, unit, dims))
           if term is None or term.numeric_value is None:
             continue
           present += 1
@@ -255,6 +292,8 @@ def _foot(
           "computed": computed,
           "difference": difference,
         }
+        if dims:
+          detail["breakdown"] = _breakdown(dims)
         if present < len(terms):
           detail["terms_missing"] = len(terms) - present
         result.problems.append(
@@ -267,8 +306,12 @@ def _foot(
         )
 
 
-def _balance(best: dict[tuple[Any, ...], XbrlFact], result: CheckResult) -> None:
-  totals = _totals(best)
+def _balance(
+  best: dict[tuple[Any, ...], XbrlFact],
+  result: CheckResult,
+  dimensional: bool = False,
+) -> None:
+  totals = _totals(best, dimensional)
   by_local: dict[str, list[str]] = defaultdict(list)
   for qname in totals:
     by_local[qname.rpartition(":")[2]].append(qname)
@@ -297,6 +340,101 @@ def _balance(best: dict[tuple[Any, ...], XbrlFact], result: CheckResult) -> None
               },
             )
           )
+
+
+DIMENSION_DOMAIN = "http://xbrl.org/int/dim/arcrole/dimension-domain"
+DOMAIN_MEMBER = "http://xbrl.org/int/dim/arcrole/domain-member"
+
+
+def _member_trees(model: XbrlModel) -> dict[str, dict[str, list[str]]]:
+  """Axis → member → the members nested directly beneath it. The domain is in
+  the tree as the root: it stands for a fact that names no member."""
+  domains: dict[str, set[str]] = defaultdict(set)
+  beneath: dict[str, list[str]] = defaultdict(list)
+  for network in model.networks:
+    if network.kind != "definition":
+      continue
+    for arc in network.arcs:
+      if arc.arcrole == DIMENSION_DOMAIN:
+        domains[arc.from_qname].add(arc.to_qname)
+      elif arc.arcrole == DOMAIN_MEMBER and arc.to_qname not in beneath[arc.from_qname]:
+        beneath[arc.from_qname].append(arc.to_qname)
+  trees: dict[str, dict[str, list[str]]] = {}
+  for axis, roots in domains.items():
+    tree: dict[str, list[str]] = {}
+    queue = sorted(roots)
+    while queue:
+      member = queue.pop()
+      if member in tree:
+        continue
+      tree[member] = beneath.get(member, [])
+      queue.extend(tree[member])
+    trees[axis] = {m: kids for m, kids in tree.items() if kids}
+  return trees
+
+
+def _sum_members(
+  model: XbrlModel, best: dict[tuple[Any, ...], XbrlFact], result: CheckResult
+) -> None:
+  """A member against the members beneath it, for every concept and period."""
+  totals = _totals(best, dimensional=True)
+  trees = _member_trees(model)
+  domains = {
+    arc.to_qname
+    for network in model.networks
+    if network.kind == "definition"
+    for arc in network.arcs
+    if arc.arcrole == DIMENSION_DOMAIN
+  }
+  for concept, by_at in totals.items():
+    for (period_id, unit, dims), fact in by_at.items():
+      held = dict(dims)
+      for axis, tree in trees.items():
+        # A fact that names no member on the axis is its domain's value.
+        member = held.get(axis)
+        parent = (
+          member
+          if member is not None
+          else next((m for m in tree if m in domains), None)
+        )
+        children = tree.get(parent or "")
+        if not children:
+          continue
+        rest = {a: m for a, m in held.items() if a != axis}
+        computed = 0.0
+        present = 0
+        for child in children:
+          at = (period_id, unit, tuple(sorted({**rest, axis: child}.items())))
+          term = by_at.get(at)
+          if term is None or term.numeric_value is None:
+            continue
+          present += 1
+          computed += term.numeric_value
+        if not present or fact.numeric_value is None:
+          continue
+        result.members_checked += 1
+        difference = fact.numeric_value - computed
+        if abs(difference) <= tolerance(fact.decimals):
+          result.members_summed += 1
+          continue
+        result.problems.append(
+          Problem(
+            "members_do_not_sum",
+            f"{concept} for {parent} is reported as {fact.numeric_value:g} and "
+            f"the members beneath it sum to {computed:g}.",
+            {
+              "concept": concept,
+              "axis": axis,
+              "member": parent,
+              "period": period_id,
+              "reported": fact.numeric_value,
+              "computed": computed,
+              "difference": difference,
+              "members_counted": present,
+              "members_beneath": len(children),
+            },
+          )
+        )
 
 
 __all__ = ("CheckResult", "Problem", "check_report", "precision", "tolerance")

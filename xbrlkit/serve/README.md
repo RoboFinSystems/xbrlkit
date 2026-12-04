@@ -102,10 +102,49 @@ The tools are the shapes a reader needs, not a query language.
 | `run_cypher` | one read-only Cypher query over a graph `export_filing` wrote, single or stacked, with a 60-second limit and at most 200 rows. **Listed only when LadybugDB is installed** (`xbrlkit[lpg]`): without it there is no graph to query |
 | `view_filing` | the filing rendered as a report in the browser: it is serialized, served from an unguessable path on loopback (readable only by the viewer's origin, for as long as this server runs), and the link comes back to hand to the user |
 | `search_filings` | which filings across EDGAR match a phrase, form, date range or filer — the discovery step before `load_filing`, since every hit carries the `cik:accession` that loads it. Returns a page and the total matched; EDGAR's full-text index begins in 2001 |
+| `start_report`, `add_section`, `add_facts`, `remove_facts` | a report authored from a document a page at a time: see [Authoring a report](#authoring-a-report) |
+| `check_report` | one verdict on a loaded filing or a draft: facts resolve, duplicates agree, calculations foot (each breakdown too, on request), members add up (on request) |
 | `list_filings`, `load_filing`, `unload_filing` | the session |
 
 The same functions are importable without MCP (`xbrlkit.serve.tools`) for tests
 and notebooks, and the Cypher runner on its own as `xbrlkit.cypher`.
+
+## Authoring a report
+
+A PDF or a workbook whose numbers are not yet data becomes a report through
+four tools. The client reads the document; the server never opens it.
+
+1. `load_filing` the taxonomy, when there is one (a taxonomy zip or entry
+   point loads like a filing), and `start_report` with its id.
+2. `add_section` for each statement. With a `role` the section is the
+   taxonomy's: its lines, their order and its axes, cut down to what the report
+   goes on to state. The answer lists the axes and members a fact may name.
+   `sums` give the totals to check, which a taxonomy that ships no
+   calculations leaves out.
+3. `add_facts` a page at a time, as printed: the table states its date, unit,
+   scale and source once, then its columns and rows. A column is usually a
+   member of an axis; where the rows are the breakdown, the concept goes on
+   the column. All of a table is added or none of it, and a cell at a
+   coordinate already held replaces it.
+4. Read it back and write it out. The draft is a loaded filing under its
+   report id from its first fact, so `statement`, `information_block` and
+   `fact_grid` read it, and `export_filing` writes the holon, the workbook or
+   the DataBook.
+
+Every `add_facts` answers with the check on the whole draft: each total
+against its terms in every column, and, when the draft was started with
+`sum_members`, each member against the members beneath it.
+
+The draft's rows are saved under `drafts/` in the output directory after every
+change, and `start_report` with `resume` goes on with a saved one, so a
+restart loses nothing. The model is rebuilt from the rows each time
+([`draft.py`](../draft.py) over [`author.py`](../author.py)): a draft is never
+more than the rows it was given.
+
+Not read from a taxonomy: whether a table requires an axis on every fact (a
+closed table whose default is not usable). Follow the taxonomy's guidance, and
+validate the exported report against the taxonomy with an XBRL processor when
+that matters.
 
 ## Three kinds of filing
 
