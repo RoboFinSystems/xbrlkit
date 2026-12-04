@@ -310,6 +310,9 @@ section can take its lines and axes from a loaded taxonomy.
 server drives the same thing as tools (`start_report`, `add_section`,
 `add_facts`): see
 [`serve/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serve/README.md#authoring-a-report).
+The [`author-report` skill](https://github.com/RoboFinSystems/xbrlkit/blob/main/skills/author-report/SKILL.md)
+walks an assistant through a document page by page: what to transcribe first,
+how to choose each line's concept, and what to check by hand.
 
 ## Development
 
