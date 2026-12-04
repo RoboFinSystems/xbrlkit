@@ -594,10 +594,13 @@ class ReportDraft:
         kept = [a for a in network.arcs if {a.from_qname, a.to_qname} <= used]
       if kept:
         grafted.append(network.model_copy(update={"arcs": kept}))
+    # A sum is kept for each term the report states. Its total need not be
+    # stated: a row can say where a line belongs (under a subtotal the page
+    # does not print) without there being a figure to foot it against.
     stated = {f.concept_qname for f in model.facts}
     groups: dict[str | None, list[SumRow]] = {}
     for term in sums:
-      if term.total in stated and term.term in stated:
+      if term.term in stated:
         groups.setdefault(term.group, []).append(term)
     for group, terms in groups.items():
       arcs = sum_arcs(terms)
