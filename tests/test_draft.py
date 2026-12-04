@@ -294,6 +294,40 @@ def test_the_adopted_role_is_cut_to_what_the_report_states() -> None:
   assert any("Governmental" in str(cell) for cell in cells)
 
 
+def test_a_report_stated_wholly_in_columns_reads_that_way_in_the_databook() -> None:
+  from xbrlkit.holon.databook import to_databook
+
+  draft = _draft()
+  draft.add_table(_page())
+  draft.add_table(
+    Table(
+      end=JUNE,
+      dims={UNIT_AXIS: "tx:Governmental"},
+      columns=[Column(concept="tx:Cash")],
+      rows=[Row(typed_dims={FUND_AXIS: "General"}, values=[70_000])],
+    )
+  )
+  book = to_databook(draft.build(), links=False, inline_rdf=False)
+  table = [line for line in book.splitlines() if line.startswith("|")]
+  # Parts before the whole they add up to, as the statement prints them.
+  assert "| 2026-06-30 | Governmental | Business | Primary |" in table
+  cells = {
+    row.split("|")[1].replace("&nbsp;", "").strip(" *"): [
+      c.strip() for c in row.split("|")[2:-1]
+    ]
+    for row in table
+  }
+  assert cells["Cash"] == ["100,000", "20,000", "120,000"]
+  # A dash on the page is an empty cell, and a further breakdown a row beneath.
+  assert cells["Deposits"] == ["5,000", "", "5,000"]
+  assert cells["General"] == ["70,000", "", ""]
+  # The reporter's own line sits above the total it adds into.
+  labels = list(cells)
+  assert labels.index("Deposits") < labels.index("Assets")
+  assert "No consolidated value" not in book
+  assert "drawn by `tx:UnitAxis`" in book
+
+
 def test_a_typed_axis_names_a_breakdown_the_taxonomy_leaves_open() -> None:
   draft = _draft()
   draft.add_table(

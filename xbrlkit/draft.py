@@ -512,14 +512,38 @@ class ReportDraft:
         stack.extend(parents.get(node, []))
       return keep
 
+    # A reporter's own line sits above its parent's total, where a statement
+    # prints it: before the first sibling the role labels a total, or that a
+    # sum of this section totals.
+    totals = {term.total for term in section.sums}
+    siblings: dict[str, list[Arc]] = {}
+    for network in taxonomy.networks:
+      if network.role_uri == role and network.kind == "presentation":
+        for arc in network.arcs:
+          siblings.setdefault(arc.from_qname, []).append(arc)
+    placed: dict[str, int] = {}
+
+    def own_order(parent: str) -> float:
+      placed[parent] = placed.get(parent, 0) + 1
+      step = placed[parent] / 1000.0
+      under = siblings.get(parent, [])
+      before = [
+        arc.order or 0.0
+        for arc in under
+        if "total" in (arc.preferred_label or "").lower() or arc.to_qname in totals
+      ]
+      if before:
+        return min(before) - 1 + step
+      return max((arc.order or 0.0 for arc in under), default=0.0) + step
+
     own_lines = [
       Arc(
         from_qname=line.parent or "",
         to_qname=line.concept,
         arcrole=PARENT_CHILD_ARCROLE,
-        order=1000.0 + order,
+        order=own_order(line.parent or ""),
       )
-      for order, line in enumerate(section.lines)
+      for line in section.lines
     ]
     sums = [
       *(

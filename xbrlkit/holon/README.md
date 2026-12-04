@@ -264,6 +264,16 @@ stamp names the holon as its primary input, by IRI and by SHA-256, and the
 document ends by pointing at it. Whoever wants the breakdown by segment, the
 roll-ups or the ledger goes to the holon.
 
+A section stated wholly in breakdowns is the exception. A government's
+statements are: every value belongs to a column (governmental activities, a
+fund) and none is a consolidated value. Its table takes one axis as its
+columns instead: the first axis of the section's table that every fact names
+and that has at most six members, with the parts before the whole they add up
+to. An axis on which every fact names the same member is said once beneath
+the table, and what is left of a fact's breakdown is a row beneath its line.
+The newest period is drawn; a section with no such axis is left to the holon
+as before.
+
 What a DataBook holds:
 
 - **Frontmatter** that keeps to the DataBook core keys (`id`, `title`,
