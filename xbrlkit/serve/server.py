@@ -1012,8 +1012,24 @@ def build_server(
         )
       ),
     ] = False,
+    sum_axes: Annotated[
+      list[str] | None,
+      Field(
+        description=(
+          "The axes whose members add up, in place of `sum_members` for all "
+          "of them. Leave out an axis such as a restatement, whose members "
+          "are not terms of one total."
+        )
+      ),
+    ] = None,
     resume: Annotated[
-      bool, Field(description="Go on with the saved draft of this report_id.")
+      bool,
+      Field(
+        description=(
+          "Go on with the saved draft of this report_id. `namespaces` and "
+          "the sum settings given with it are added to the draft's."
+        )
+      ),
     ] = False,
   ) -> str:
     return run(
@@ -1030,6 +1046,7 @@ def build_server(
         attributed_to=attributed_to,
         namespaces=namespaces,
         sum_members=sum_members,
+        sum_axes=sum_axes,
         resume=resume,
       )
     )
@@ -1129,7 +1146,9 @@ def build_server(
       "`typed_dims`. A value carries the sign of its concept. All of a table "
       "is added or none: a cell that cannot be placed is named and nothing "
       "changes. A cell at a coordinate already held replaces it, which is how "
-      "a misread value is corrected. The answer is the check on the whole "
+      "a misread value is corrected; `changed` lists each one whose value "
+      "differs, so two pages that state one figure differently are seen."
+      " The answer is the check on the whole "
       "draft: every total against its terms, column by column."
     ),
     structured_output=False,

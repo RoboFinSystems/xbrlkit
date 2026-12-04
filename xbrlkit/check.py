@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,7 +102,7 @@ def check_report(
   expected_facts: int | None = None,
   require_source: bool = False,
   dimensional: bool = False,
-  sum_members: bool = False,
+  sum_members: bool | Collection[str] = False,
 ) -> CheckResult:
   """Check ``model``. ``expected_facts`` is how many facts the sender says it
   sent, so one a reader dropped is caught; ``require_source`` fails any fact
@@ -114,7 +115,9 @@ def check_report(
   ``sum_members`` also adds members up: a member against the members the
   report nests beneath it, such as the primary government against its
   governmental and business-type activities. That holds only where a
-  taxonomy's member tree is a sum, so it is asked for, never assumed."""
+  taxonomy's member tree is a sum, so it is asked for, never assumed: pass
+  ``True`` for every axis, or the axes that add up. An axis such as a
+  restatement, whose members are not terms of one total, is left out."""
   result = CheckResult(facts=len(model.facts))
   problems = result.problems
 
@@ -169,8 +172,9 @@ def check_report(
   _foot(model, best, result, dimensional)
   _balance(best, result, dimensional)
   if sum_members:
-    _sum_members(model, best, result)
-    _sum_typed(best, result)
+    axes = None if sum_members is True else frozenset(sum_members)
+    _sum_members(model, best, result, axes)
+    _sum_typed(best, result, axes)
   return result
 
 
@@ -375,11 +379,18 @@ def _member_trees(model: XbrlModel) -> dict[str, dict[str, list[str]]]:
 
 
 def _sum_members(
-  model: XbrlModel, best: dict[tuple[Any, ...], XbrlFact], result: CheckResult
+  model: XbrlModel,
+  best: dict[tuple[Any, ...], XbrlFact],
+  result: CheckResult,
+  axes: frozenset[str] | None = None,
 ) -> None:
   """A member against the members beneath it, for every concept and period."""
   totals = _totals(best, dimensional=True)
-  trees = _member_trees(model)
+  trees = {
+    axis: tree
+    for axis, tree in _member_trees(model).items()
+    if axes is None or axis in axes
+  }
   domains = {
     arc.to_qname
     for network in model.networks
@@ -438,13 +449,19 @@ def _sum_members(
         )
 
 
-def _sum_typed(best: dict[tuple[Any, ...], XbrlFact], result: CheckResult) -> None:
+def _sum_typed(
+  best: dict[tuple[Any, ...], XbrlFact],
+  result: CheckResult,
+  axes: frozenset[str] | None = None,
+) -> None:
   """A value against the named breakdowns beneath it: where facts name values
   on a typed axis (a function, a fund) and a fact at the same coordinate names
   none, that fact is their total."""
   typed = {
     d.axis_qname for fact in best.values() for d in fact.dims if not d.is_explicit
   }
+  if axes is not None:
+    typed &= axes
   if not typed:
     return
   totals = _totals(best, dimensional=True)

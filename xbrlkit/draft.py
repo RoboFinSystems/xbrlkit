@@ -73,8 +73,9 @@ class DraftHeader(BaseModel):
   reporting_style: str = "authored-package"
   attributed_to: str | None = None
   namespaces: dict[str, str] = Field(default_factory=dict)
-  # Whether the check adds members up as well as footing each column.
-  sum_members: bool = False
+  # Whether the check adds members up as well as footing each column: every
+  # axis, or the axes named.
+  sum_members: bool | list[str] = False
 
 
 class Column(BaseModel):
@@ -267,16 +268,34 @@ class ReportDraft:
       raise DraftError(problems)
     self.batches += 1
     replaced = 0
+    changed: list[dict[str, Any]] = []
     for row in rows:
       key = _key(row)
-      replaced += key in self.facts
+      held = self.facts.get(key)
+      if held is not None:
+        replaced += 1
+        if held[1].value != row.value:
+          changed.append(
+            {
+              "concept": row.concept,
+              "end": row.end.isoformat(),
+              "breakdown": {**row.dims, **row.typed_dims},
+              "was": held[1].value,
+              "now": row.value,
+              "was_source": held[1].source,
+            }
+          )
       self.facts[key] = (self.batches, row)
-    return {
+    receipt: dict[str, Any] = {
       "batch": self.batches,
       "added": len(rows) - replaced,
       "replaced": replaced,
       "blank": blank,
     }
+    if changed:
+      # A correction, or two places in the document that disagree.
+      receipt["changed"] = changed
+    return receipt
 
   def remove_batch(self, batch: int) -> int:
     """Drop every fact a table added. Returns how many went."""

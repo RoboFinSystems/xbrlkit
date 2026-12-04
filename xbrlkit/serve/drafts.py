@@ -97,6 +97,7 @@ def start_report(
   attributed_to: str | None = None,
   namespaces: dict[str, str] | None = None,
   sum_members: bool = False,
+  sum_axes: list[str] | None = None,
   resume: bool = False,
 ) -> dict[str, Any]:
   report_id = report_id.strip()
@@ -122,6 +123,10 @@ def start_report(
         draft.taxonomy_source = loaded.source
     except DraftError as exc:
       raise ToolError(f"{path} could not be read: {exc}") from exc
+    # What a resume is given is added to what the draft was started with.
+    draft.header.namespaces.update(namespaces or {})
+    if sum_axes or sum_members:
+      draft.header.sum_members = sum_axes or True
   else:
     draft = ReportDraft(
       DraftHeader(
@@ -135,7 +140,7 @@ def start_report(
         form=form,
         attributed_to=attributed_to,
         namespaces=namespaces or {},
-        sum_members=sum_members,
+        sum_members=sum_axes or sum_members,
       ),
       loaded.model if loaded else None,
       loaded.source if loaded else None,

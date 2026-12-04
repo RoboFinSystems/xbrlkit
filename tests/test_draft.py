@@ -341,6 +341,41 @@ def test_a_total_is_checked_against_the_named_breakdowns_beneath_it() -> None:
   assert problem.detail["breakdown"] == {UNIT_AXIS: "tx:Governmental"}
 
 
+def test_members_add_up_only_on_the_axes_named() -> None:
+  draft = _draft()
+  draft.add_table(_page(receivables_total=59))
+  codes = lambda: {p.code for p in draft.check().problems}  # noqa: E731
+  assert "members_do_not_sum" in codes()
+  draft.header.sum_members = [FUND_AXIS]
+  assert codes() == {"does_not_foot"}
+  draft.header.sum_members = [UNIT_AXIS]
+  assert "members_do_not_sum" in codes()
+
+
+def test_a_figure_stated_twice_differently_is_reported() -> None:
+  draft = _draft()
+  draft.add_table(_page())
+  again = Table(
+    end=JUNE,
+    scale=1000,
+    source="acfr.pdf#page=5",
+    columns=COLUMNS,
+    rows=[Row(concept="tx:NetPosition", label="Ending", values=[100, 20, 121])],
+  )
+  receipt = draft.add_table(again)
+  assert receipt["replaced"] == 3
+  assert receipt["changed"] == [
+    {
+      "concept": "tx:NetPosition",
+      "end": "2026-06-30",
+      "breakdown": {UNIT_AXIS: "tx:Primary"},
+      "was": 120_000,
+      "now": 121_000,
+      "was_source": "acfr.pdf#page=3&label=Net position",
+    }
+  ]
+
+
 def test_a_draft_saves_and_resumes_and_its_holon_conforms() -> None:
   draft = _draft()
   draft.add_table(_page())
@@ -548,8 +583,16 @@ async def test_the_server_drafts_checks_and_exports_a_report(tmp_path: Path) -> 
     async with Client(build_server(session, tmp_path, graph_tools=False)) as client:
       await call(client, "load_filing", source=str(taxonomy), filing_id="gov")
       resumed = await call(
-        client, "start_report", report_id="city-2026", taxonomy="gov", resume=True
+        client,
+        "start_report",
+        report_id="city-2026",
+        taxonomy="gov",
+        resume=True,
+        namespaces={"extra": "https://example.com/extra"},
+        sum_axes=[UNIT_AXIS],
       )
       assert resumed["facts"] == 17 and resumed["check"]["ok"], resumed
+      header = session.drafts["city-2026"].header
+      assert header.namespaces["extra"] and header.sum_members == [UNIT_AXIS]
   finally:
     session.close()
