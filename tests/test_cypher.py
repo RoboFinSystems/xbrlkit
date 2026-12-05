@@ -9,8 +9,8 @@ import pytest
 from xbrlkit.cypher import CypherError, check_query, graph_kind, run_cypher
 from xbrlkit.serialize import build_lbug, to_graph_tables, write_icebug
 
-from .conftest import ladybug_or_skip
-from .test_serve import _model
+from tests.conftest import ladybug_or_skip
+from tests.test_serve import _model
 
 REVENUE = (
   "MATCH (f:Fact {has_dimensions: false})-[:FACT_HAS_ELEMENT]->"
