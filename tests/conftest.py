@@ -1,5 +1,6 @@
 """Shared pytest fixtures and helpers for the xbrlkit test suite."""
 
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -16,15 +17,25 @@ def ladybug_or_skip() -> ModuleType:
   LadybugDB does not bundle OpenSSL, by policy: the extension needs the
   machine's OpenSSL 3 DLLs (LadybugDB/ladybug#1738). On other platforms an
   engine that fails to start raises, and the test fails.
+
+  Set ``XBRLKIT_REQUIRE_LADYBUG`` (``1``, ``true`` or ``yes``) to never skip,
+  on every platform: a missing package raises ``ImportError`` and an engine
+  that does not load re-raises its error, so the test fails. For a runner
+  that is meant to have a working engine; unset, or any other value, keeps
+  the skips.
   """
+  value = os.environ.get("XBRLKIT_REQUIRE_LADYBUG", "")
+  required = value.lower() in ("1", "true", "yes")
   try:
     import ladybug
   except ImportError:
+    if required:
+      raise
     pytest.skip("ladybug is not installed: pip install 'xbrlkit[lpg]'")
   try:
     ladybug.Database(":memory:").close()
   except (ImportError, OSError, RuntimeError) as exc:
-    if sys.platform != "win32":
+    if required or sys.platform != "win32":
       raise
     pytest.skip(
       "the ladybug engine does not load; on Windows it needs the OpenSSL 3 DLLs "
