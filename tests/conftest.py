@@ -17,7 +17,10 @@ def ladybug_or_skip() -> ModuleType:
   machine's OpenSSL 3 DLLs (LadybugDB/ladybug#1738). On other platforms an
   engine that fails to start raises, and the test fails.
   """
-  ladybug = pytest.importorskip("ladybug")
+  try:
+    import ladybug
+  except ImportError:
+    pytest.skip("ladybug is not installed: pip install 'xbrlkit[lpg]'")
   try:
     ladybug.Database(":memory:").close()
   except (ImportError, OSError, RuntimeError) as exc:

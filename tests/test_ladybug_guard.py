@@ -55,5 +55,6 @@ class TestLadybugOrSkip:
   def test_on_linux_a_missing_package_skips(self, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "ladybug", None)  # makes the import fail
-    with pytest.raises(pytest.skip.Exception, match="could not import 'ladybug'"):
+    # The helper's own reason, not pytest's importorskip wording.
+    with pytest.raises(pytest.skip.Exception, match="ladybug is not installed"):
       ladybug_or_skip()
