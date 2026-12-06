@@ -87,9 +87,22 @@ Two things that go wrong here:
 - **Say what was dropped.** `parse_report.facts_dropped` counts facts the load
   could not keep, usually facts pointing at a context the filing never
   declares. Report the count and the concepts with the answer.
+- **Say what sits under an undeclared member.**
+  `parse_report.undeclared_member_facts` (and `undeclared_members`, by axis)
+  counts facts under an explicit member the taxonomy never declares, such as
+  `in-bse-fin:FourReportableSegmentRevenue02Member`. The facts are kept and the
+  member is the filing's own; in `fact_grid` it reads as a qname with no label,
+  so name the segment from the filing's own description facts if it has them,
+  and say the taxonomy gives no label.
 - **Take periods from `describe_filing`.** These filings name their periods in
   their own way (`OneD`, `FourD`). Use the keys `describe_filing` returns, and
   say when a period was re-dated or rebuilt from the filing's own date facts.
+- **A filing's own dates can be wrong and agree with themselves.** RAILTEL's
+  standalone filing for the quarter ended 30 Sep 2025 declares a half-year
+  `OneD` and its reporting-period date facts agree with it, but the figures are
+  the quarter's. Nothing in that one filing shows it; only the company's second
+  filing for the quarter does. When a period matters, compare the company's
+  filings for it, and do not call a period verified because the dates agree.
 - **The receipt may not name the company.** A results filing carries no cover
   page, so the entity and form can be empty. Take the company's name from the
   user or from the filing's own facts, and say which.

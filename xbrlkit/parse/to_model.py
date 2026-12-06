@@ -55,6 +55,7 @@ from xbrlkit.model import (
   Period,
   RecoveredContext,
   Reference,
+  UndeclaredMembers,
   Unit,
   UnverifiedContext,
   UnverifiedReason,
@@ -210,6 +211,9 @@ def to_xbrl_model(
         numeric_value = None
 
     raw_value = getattr(f, "value", None)
+    undeclared: list[tuple[str, str]] = []
+    dims = [] if rebuilt else _make_dims(context, mx, concepts, namespaces, undeclared)
+    tally.undeclared_members(undeclared)
     source_hash = _md5(f)
     if rebuilt:
       source_hash = _orphan_hash(f, source_hash, context_id, unit_ref)
@@ -222,7 +226,7 @@ def to_xbrl_model(
         entity_cik=norm_cik,
         entity_scheme=scheme,
         entity_identifier=str(raw_cik),
-        dims=[] if rebuilt else _make_dims(context, mx, concepts, namespaces),
+        dims=dims,
         value_str=_value_str(f),
         raw_value=str(raw_value) if raw_value is not None else None,
         source_hash=source_hash,
@@ -324,6 +328,19 @@ class _ParseTally:
   groups: dict[tuple[DropReason, str | None], DroppedFacts] = field(
     default_factory=dict
   )
+  undeclared_by_axis: dict[str, UndeclaredMembers] = field(default_factory=dict)
+  undeclared_facts: int = 0
+
+  def undeclared_members(self, found: list[tuple[str, str]]) -> None:
+    """Count one fact's undeclared explicit members, as (axis, member) pairs."""
+    if not found:
+      return
+    self.undeclared_facts += 1
+    for axis, member in found:
+      group = self.undeclared_by_axis.setdefault(axis, UndeclaredMembers(axis=axis))
+      group.facts += 1
+      if member not in group.members and len(group.members) < _DROPPED_CONCEPT_SAMPLE:
+        group.members.append(member)
 
   def drop(self, reason: DropReason, context_id: str | None, fact: Any) -> None:
     group = self.groups.setdefault(
@@ -371,13 +388,21 @@ class _ParseTally:
       for context_id, ctx in redated.items()
       if ctx.facts
     ]
-    if not self.groups and not recovered and not corrected and not unverified:
+    if (
+      not self.groups
+      and not recovered
+      and not corrected
+      and not unverified
+      and not self.undeclared_facts
+    ):
       return None
     return ParseReport(
       dropped=list(self.groups.values()),
       recovered_contexts=recovered,
       corrected_contexts=corrected,
       unverified_contexts=unverified,
+      undeclared_member_facts=self.undeclared_facts,
+      undeclared_members=list(self.undeclared_by_axis.values()),
     )
 
 
@@ -407,6 +432,12 @@ def _describe_report(report: ParseReport) -> str:
     parts.append(
       "context(s) dated as OneD and left as filed, unverified: "
       + ", ".join(u.context_id for u in report.unverified_contexts)
+    )
+  if report.undeclared_members:
+    parts.append(
+      f"{report.undeclared_member_facts} fact(s) placed under undeclared member(s) ("
+      + ", ".join(f"{u.axis}: {u.facts}" for u in report.undeclared_members)
+      + ")"
     )
   return "; ".join(parts)
 
@@ -837,11 +868,18 @@ def _make_dims(
   mx: ModelXbrl,
   concepts: dict[str, Concept],
   namespaces: set[str],
+  undeclared: list[tuple[str, str]] | None = None,
 ) -> list[DimQualifier]:
   """Extract explicit + typed dimensional qualifiers from a fact context.
 
   Registers each axis (and explicit member) as a full :class:`Concept` so the
   serializer can label them, and records segment-vs-scenario per dimension.
+
+  A member the filing names and the taxonomy never declares resolves to no
+  Arelle concept: its qname is read from the instance (Arelle's ``memberQname``) and kept as
+  filed, with a minimal concept registered for it (see
+  ``_register_undeclared_member``), and ``(axis, member)`` is appended to
+  ``undeclared`` so the parse can count it.
   """
   # segDimValues / scenDimValues are keyed by the *axis ModelConcept*, not the
   # QName, so segment/scenario is tested against mem.dimension (the axis concept).
@@ -857,6 +895,13 @@ def _make_dims(
       _ensure_concept(mx, concepts, namespaces, member)
       if member is not None and member.qname is not None:
         member_qname = str(member.qname)
+      else:
+        filed = getattr(mem, "memberQname", None)
+        if filed is not None:
+          member_qname = str(filed)
+          _register_undeclared_member(concepts, namespaces, filed)
+          if undeclared is not None:
+            undeclared.append((str(dim), member_qname))
     dims.append(
       DimQualifier(
         axis_qname=str(dim),
@@ -873,6 +918,26 @@ def _make_dims(
       )
     )
   return dims
+
+
+def _register_undeclared_member(
+  concepts: dict[str, Concept], namespaces: set[str], filed: Any
+) -> None:
+  """Register the concept for a member the taxonomy never declares.
+
+  The model holds a :class:`Concept` for every qname the slice touches, and the
+  serializers read an explicit member through it. Only what the filing states is
+  set: the qname, its namespace and its name. Every other field stays at the
+  model default; nothing the taxonomy would say (a label, a period type, a type,
+  a flag) is invented.
+  """
+  qname = str(filed)
+  if qname in concepts:
+    return
+  namespace = getattr(filed, "namespaceURI", None) or ""
+  concepts[qname] = Concept(qname=qname, namespace=namespace, name=filed.localName)
+  if namespace:
+    namespaces.add(namespace)
 
 
 def _make_networks(

@@ -22,14 +22,10 @@ from pathlib import Path
 import pytest
 
 from xbrlkit.config import Config
-from xbrlkit.model import FilingMeta, XbrlModel
+from xbrlkit.model import Concept, FilingMeta, XbrlModel
 from xbrlkit.parse import close, load_model, nse_registry, taxonomy_cache, to_xbrl_model
 from xbrlkit.parse.taxonomy_resolver import registry_packages
 from tests.test_parse_contexts import HEAD, _fact
-
-# Marks the tests that fail on the commit that adds them: the fix is the next
-# commit, which removes the mark. Strict, so an unexpected pass is an error.
-NOT_YET = pytest.mark.xfail(strict=True, reason="fixed by the next commit (#157)")
 
 SCHEMA = """<?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -126,15 +122,12 @@ UNDECLARED = (
 )
 
 
-@NOT_YET
 def test_an_undeclared_explicit_member_keeps_its_qname_and_is_counted(tmp_path: Path):
   model = _parse(tmp_path, UNDECLARED)
 
   # the member as the filing wrote it, on both facts of the context
   assert _dims(model) == [[("t:SegAxis", "t:SegTwoMember", None, True)]]
   assert _dims(model, "t:Costs") == [[("t:SegAxis", "t:SegTwoMember", None, True)]]
-  # no concept is made up for it (the taxonomy has none)
-  assert "t:SegTwoMember" not in model.concepts
   assert model.parse_report is not None
   assert model.parse_report.undeclared_member_facts == 2
   assert [
@@ -144,6 +137,31 @@ def test_an_undeclared_explicit_member_keeps_its_qname_and_is_counted(tmp_path: 
   assert model.parse_report.dropped == []
   assert model.parse_report.recovered_contexts == []
   assert len(model.facts) == 2
+
+
+def test_the_registered_concept_holds_only_what_the_filing_states(tmp_path: Path):
+  model = _parse(tmp_path, UNDECLARED)
+
+  concept = model.concepts["t:SegTwoMember"]
+  # qname, namespace and name come from the filed qname; nothing else is set
+  assert (concept.qname, concept.namespace, concept.name) == (
+    "t:SegTwoMember",
+    "http://example.com/t",
+    "SegTwoMember",
+  )
+  assert concept == Concept(
+    qname="t:SegTwoMember", namespace="http://example.com/t", name="SegTwoMember"
+  )
+  assert concept.labels == [] and concept.pref_label is None
+  assert concept.period_type is None and concept.item_type is None
+  assert not concept.is_domain_member and not concept.is_abstract
+  # a declared member keeps what the taxonomy says about it
+  (tmp_path / "d").mkdir()
+  declared = _parse(
+    tmp_path / "d",
+    _dim_context("Seg1", {"t:SegAxis": "t:SegOneMember"}) + _fact("Revenue", "Seg1", 7),
+  ).concepts["t:SegOneMember"]
+  assert declared.is_abstract and declared.period_type == "duration"
 
 
 def test_a_declared_member_is_not_counted(
@@ -191,7 +209,6 @@ def test_a_typed_dimension_and_a_declared_member_behave_as_before(tmp_path: Path
   assert model.parse_report is None
 
 
-@NOT_YET
 def test_the_count_is_by_axis_and_counts_a_fact_once(tmp_path: Path):
   body = (
     _dim_context("Seg2", {"t:SegAxis": "t:SegTwoMember"})
@@ -226,7 +243,6 @@ def test_the_count_is_by_axis_and_counts_a_fact_once(tmp_path: Path):
   assert kept["9"] == {"t:SegAxis": "t:SegTwoMember", "t:RegionAxis": "t:EastMember"}
 
 
-@NOT_YET
 def test_the_load_warning_and_describe_filing_say_it(
   tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
@@ -248,7 +264,7 @@ def test_the_load_warning_and_describe_filing_say_it(
     assert report["undeclared_members"] == [
       {"axis": "t:SegAxis", "facts": 2, "members": ["t:SegTwoMember"]}
     ]
-    assert "taxonomy" in report["notes"][-1] and "no concept" in report["notes"][-1]
+    assert "taxonomy" in report["note"] and "no label" in report["note"]
   # fact_grid reads the member as a qname with no label
   grid = tools.fact_grid(loaded, ["Revenue"], include_dimensions=True)
   assert [r["dims"] for r in grid["rows"]] == [
@@ -256,7 +272,6 @@ def test_the_load_warning_and_describe_filing_say_it(
   ]
 
 
-@NOT_YET
 def test_the_member_travels_through_holon_and_tavi(tmp_path: Path):
   from xbrlkit.deserialize.holon import from_holon_json
   from xbrlkit.deserialize.tavi import from_tavi_json
@@ -280,7 +295,6 @@ _SEGMENTS = {
 }
 
 
-@NOT_YET
 def test_real_taxonomy_four_segment_rows_stay_four(tmp_path: Path):
   from xbrlkit.serve import tools
   from xbrlkit.serve.session import FilingSession

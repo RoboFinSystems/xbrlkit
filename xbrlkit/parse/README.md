@@ -99,6 +99,35 @@ listed in `parse_report.unverified_contexts`, each context with a reason:
 | `no_numeric_facts` | There is nothing to sum |
 | `group_not_tied` | Its own concepts tie, but it is linked by shared concepts to a context that fails |
 
+**A filing whose own dates are wrong cannot be caught from that filing alone.**
+The check above compares a context with the `FourD` total in the same filing.
+RAILTEL's standalone filing for the quarter ended 30 Sep 2025 declares a
+half-year `OneD`, and its reporting-period date facts agree with it, yet the
+figures are the quarter's. Nothing inside that filing contradicts its dates, so
+the parse keeps them; only the company's second filing for the quarter shows the
+mismatch. Compare the two filings before relying on such a period.
+
+### Members the taxonomy never declares
+
+Some filings name explicit members their taxonomy has no concept for:
+BAJAJHIND's segment contexts use `in-bse-fin:FourReportableSegmentRevenue02Member`
+and the 2020 taxonomy declares only `ReportableSegments1Member` to `7Member` on
+that axis. Arelle resolves no concept for such a member. The facts are not
+dropped and keep their value: the fact's qualifier carries the member as filed
+(Arelle's `memberQname`, read from the instance), and the model registers a
+minimal `Concept` for it with only the qname, namespace and name from the filing
+and every other field at its default. It has no label, type or period type
+because the taxonomy gives none.
+
+`parse_report.undeclared_member_facts` counts the facts placed under such a
+member and `parse_report.undeclared_members` counts them by axis (each entry has
+the axis, the fact count and a sample of the members). A fact with undeclared
+members on two axes is counted once in the total and once under each axis. The
+load warning and `describe_filing` carry the same counts. In `fact_grid` such a
+member reads as a bare qname with no label. The minimal concept also appears in
+`concepts_in_dts` and in `resolve_element` results, with no label, no type and
+no facts of its own.
+
 ## The Arelle cache
 
 Arelle resolves a filing's DTS by fetching every schema and linkbase it
