@@ -4,8 +4,9 @@ NSE results filings name explicit members their taxonomy has no concept for
 (``in-bse-fin:FourReportableSegmentRevenue02Member`` on an axis whose members
 are ``ReportableSegments1Member`` to ``7``). Arelle resolves no concept for
 such a member, so the fact kept its axis and lost its member: four segment
-rows read as one. The parse now keeps the member as the filing wrote it, as a
-bare qname with no concept, and counts those facts by axis in ``parse_report``.
+rows read as one. The parse now keeps the member as the filing wrote it,
+registers a minimal concept for it (qname, namespace and name only), and
+counts those facts by axis in ``parse_report``.
 
 The synthetic instances load offline against a small schema that declares two
 axes (one explicit, one typed) and one member of each explicit axis. The last
