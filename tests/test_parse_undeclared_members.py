@@ -435,12 +435,14 @@ def test_a_block_takes_an_undeclared_member_only_on_an_axis_it_holds():
 # The pattern of BAJAJHIND (quarter ended 30 Sep 2020), written against the real
 # 2020 Ind AS taxonomy: it declares ReportableSegments1Member to 7Member on
 # ReportableSegmentsAxis, and the filing names four members it never declares.
+# Values are BAJAJHIND's quarter (Jul-Sep 2020) column; the contexts use this
+# module's stand-in quarter PERIOD.
 _NS = "http://www.bseindia.com/xbrl/fin/2020-03-31/in-bse-fin"
 _SEGMENTS = {
-  "FourReportableSegmentRevenue01Member": 584_600_000,
-  "FourReportableSegmentRevenue02Member": 4_100_000,
-  "FourReportableSegmentRevenue03Member": 34_600_000,
-  "FourReportableSegmentRevenue04Member": 15_191_600_000,
+  "OneReportableSegmentRevenue01Member": 584_600_000,
+  "OneReportableSegmentRevenue02Member": 4_100_000,
+  "OneReportableSegmentRevenue03Member": 34_600_000,
+  "OneReportableSegmentRevenue04Member": 15_191_600_000,
 }
 
 
