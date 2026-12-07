@@ -307,6 +307,23 @@ def test_the_lpg_writes_the_dimension_and_the_member_element(tmp_path: Path):
   assert elements["t:SegTwoMember"]["uri"] == "http://example.com/t#SegTwoMember"
 
 
+def test_the_lpg_keeps_the_member_after_holon_and_tavi(tmp_path: Path):
+  from xbrlkit.deserialize.holon import from_holon_json
+  from xbrlkit.deserialize.tavi import from_tavi_json
+  from xbrlkit.serialize import to_graph_tables, to_holon, to_tavi
+
+  model = _parse(tmp_path, UNDECLARED)
+
+  for back in (from_holon_json(to_holon(model)), from_tavi_json(to_tavi(model))):
+    tables = to_graph_tables(back)
+    assert [
+      (d["axis"], d["member"], d["is_explicit"]) for d in tables.nodes["Dimension"]
+    ] == [("SegAxis", "SegTwoMember", True)]
+    elements = {e["qname"]: e for e in tables.nodes["Element"]}
+    assert elements["t:SegTwoMember"]["name"] == "SegTwoMember"
+    assert elements["t:SegTwoMember"]["uri"] == "http://example.com/t#SegTwoMember"
+
+
 # Review of #158: the minimal concept is marked, the mark travels, and an
 # information block takes such a member on an axis it holds.
 
