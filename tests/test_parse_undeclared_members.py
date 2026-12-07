@@ -284,6 +284,149 @@ def test_the_member_travels_through_holon_and_tavi(tmp_path: Path):
     assert _dims(back) == [[("t:SegAxis", "t:SegTwoMember", None, True)]]
 
 
+def test_the_lpg_writes_the_dimension_and_the_member_element(tmp_path: Path):
+  from xbrlkit.serialize import to_graph_tables
+
+  tables = to_graph_tables(_parse(tmp_path, UNDECLARED))
+
+  # the LPG finds a member through its concept: the minimal one is enough
+  assert [
+    (d["axis"], d["member"], d["is_explicit"]) for d in tables.nodes["Dimension"]
+  ] == [("SegAxis", "SegTwoMember", True)]
+  elements = {e["qname"]: e for e in tables.nodes["Element"]}
+  assert elements["t:SegTwoMember"]["name"] == "SegTwoMember"
+  assert elements["t:SegTwoMember"]["uri"] == "http://example.com/t#SegTwoMember"
+
+
+# Review of #158: the minimal concept is marked, the mark travels, and an
+# information block takes such a member on an axis it holds.
+
+MARKED_AND_DECLARED = (
+  _dim_context("Seg2", {"t:SegAxis": "t:SegTwoMember"})
+  + _dim_context("Seg1", {"t:SegAxis": "t:SegOneMember"})
+  + _fact("Revenue", "Seg2", 4)
+  + _fact("Revenue", "Seg1", 7)
+)
+
+
+@pytest.mark.xfail(strict=True, reason="#158 review: the mark is not on Concept yet")
+def test_only_the_minimal_concept_is_marked_undeclared(tmp_path: Path):
+  model = _parse(tmp_path, MARKED_AND_DECLARED)
+
+  assert model.concepts["t:SegTwoMember"].is_undeclared is True
+  # a declared member, and every other concept the taxonomy gives, is never marked
+  assert model.concepts["t:SegOneMember"].is_undeclared is False
+  assert [q for q, c in model.concepts.items() if c.is_undeclared] == ["t:SegTwoMember"]
+
+
+@pytest.mark.xfail(strict=True, reason="#158 review: the mark is not on Concept yet")
+def test_the_mark_survives_holon_and_tavi(tmp_path: Path):
+  from xbrlkit.deserialize.holon import from_holon_json
+  from xbrlkit.deserialize.tavi import from_tavi_json
+  from xbrlkit.serialize import to_holon, to_tavi
+
+  model = _parse(tmp_path, MARKED_AND_DECLARED)
+
+  for back in (from_holon_json(to_holon(model)), from_tavi_json(to_tavi(model))):
+    assert [q for q, c in back.concepts.items() if c.is_undeclared] == [
+      "t:SegTwoMember"
+    ]
+    assert back.concepts["t:SegOneMember"].is_undeclared is False
+
+
+@pytest.mark.xfail(strict=True, reason="#158 review: no member count yet")
+def test_the_member_count_stands_beside_the_sample(
+  tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+  from xbrlkit.config import Config
+  from xbrlkit.serve import tools
+  from xbrlkit.serve.session import FilingSession
+
+  names = ["Two", "Three", "Four", "Five", "Six", "Seven"]
+  body = "".join(
+    _dim_context(f"S{n}", {"t:SegAxis": f"t:Seg{n}Member"}) for n in names
+  ) + "".join(_fact("Revenue", f"S{n}", i) for i, n in enumerate(names, 1))
+  model = _parse(tmp_path, body)
+
+  assert model.parse_report is not None
+  (group,) = model.parse_report.undeclared_members
+  # six members on the axis; the sample keeps five of them, the count all six
+  assert group.facts == 6
+  assert group.members == [f"t:Seg{n}Member" for n in names[:5]]
+  assert group.member_count == 6
+
+  (tmp_path / "s").mkdir()
+  (tmp_path / "s" / "t.xsd").write_text(SCHEMA)
+  instance = tmp_path / "s" / "i.xml"
+  instance.write_text(HEAD + body + "</xbrli:xbrl>\n")
+  session = FilingSession(
+    Config(cache_dir=tmp_path / "s" / "cache", arelle_offline=True)
+  )
+  loaded = session.load(str(instance))
+  report = tools.describe_filing(loaded)["parse_report"]
+  assert report["undeclared_members"][0]["member_count"] == 6
+  assert len(report["undeclared_members"][0]["members"]) == 5
+
+
+@pytest.mark.xfail(strict=True, reason="#158 review: admits refuses the member")
+def test_a_block_takes_an_undeclared_member_only_on_an_axis_it_holds():
+  from tests.test_information_block import (
+    COST_ROLE,
+    GEO_AXIS,
+    MATURITY_ROLE,
+    SEGMENT_AXIS,
+    _breakdown,
+    _model,
+    _presents,
+    _with,
+  )
+  from xbrlkit.information_block import fact_membership, plan_blocks
+  from xbrlkit.model import DimQualifier
+
+  base = _model()
+  member = "acme:FourSegmentRevenue02Member"
+  concepts = dict(base.concepts)
+  concepts[member] = Concept(
+    qname=member,
+    namespace="http://acme.example/20241231",
+    name="FourSegmentRevenue02Member",
+    is_undeclared=True,
+  )
+  on_geo = _breakdown("geo", "us-gaap:OperatingLeaseCost", member, "D-2024")
+  on_geo.dims = [DimQualifier(axis_qname=GEO_AXIS, member_qname=member)]
+  m = _with(
+    base.model_copy(update={"concepts": concepts}),
+    # the maturities section presents the segment axis and lists one member
+    [
+      _presents(
+        MATURITY_ROLE,
+        "us-gaap:LesseeOperatingLeaseLiabilityPaymentsDue",
+        ["acme:WidgetsMember"],
+      )
+    ],
+    [
+      # the lease-cost cube holds the segment axis
+      _breakdown("cube", "us-gaap:OperatingLeaseCost", member, "D-2024"),
+      # the maturities presentation holds it, and is closed to other members
+      _breakdown(
+        "pres",
+        "us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueNextTwelveMonths",
+        member,
+      ),
+      # geography is an axis of neither section
+      on_geo,
+    ],
+  )
+  membership = fact_membership(m, plan_blocks(m))
+
+  assert "cube" in {f.id for f in membership[COST_ROLE]}
+  assert "pres" in {f.id for f in membership[MATURITY_ROLE]}
+  assert "geo" not in {f.id for facts in membership.values() for f in facts}
+  # the cube's own axis, for the record: the segment axis, not geography
+  cost = next(b for b in plan_blocks(m) if b.role_uri == COST_ROLE)
+  assert [a.qname for a in cost.axes] == [SEGMENT_AXIS]
+
+
 # The pattern of BAJAJHIND (quarter ended 30 Sep 2020), written against the real
 # 2020 Ind AS taxonomy: it declares ReportableSegments1Member to 7Member on
 # ReportableSegmentsAxis, and the filing names four members it never declares.
@@ -296,11 +439,9 @@ _SEGMENTS = {
 }
 
 
-def test_real_taxonomy_four_segment_rows_stay_four(tmp_path: Path):
-  from xbrlkit.serve import tools
-  from xbrlkit.serve.session import FilingSession
-
-  config = Config(arelle_offline=True, taxonomy_fetch=False)
+def _bajaj_model(tmp_path: Path, config: Config) -> XbrlModel:
+  """The BAJAJHIND-shaped instance parsed against the cached 2020 taxonomy;
+  skips when that taxonomy is not in the cache."""
   taxonomy = next(
     t
     for t in nse_registry.TAXONOMIES
@@ -340,10 +481,39 @@ def test_real_taxonomy_four_segment_rows_stay_four(tmp_path: Path):
       config=config,
     )
     try:
-      model = to_xbrl_model(mx, FilingMeta(accession="acc", cik="0000000042"))
+      return to_xbrl_model(mx, FilingMeta(accession="acc", cik="0000000042"))
     finally:
       close(mx.modelManager.cntlr)
 
+
+@pytest.mark.xfail(strict=True, reason="#158 review: admits refuses the members")
+def test_real_taxonomy_segment_block_admits_the_four_rows(tmp_path: Path):
+  from xbrlkit.serve import tools
+  from xbrlkit.serve.session import FilingSession
+
+  config = Config(arelle_offline=True, taxonomy_fetch=False)
+  model = _bajaj_model(tmp_path, config)
+  loaded = FilingSession(config).put("bajaj", model, "synthetic")
+
+  # [300100] Segment information
+  block = tools.information_block(loaded, "SegmentInformation")
+  rows = [r for r in block["rows"] if r["concept"] == "in-bse-fin:SegmentRevenue"]
+  # the 2020 taxonomy presents SegmentRevenue twice in this section; each row
+  # shows the four segments, and none is collapsed or cut
+  assert [r["depth"] for r in rows] == [3, 2]
+  for row in rows:
+    assert "values" not in row and "members_omitted" not in row
+    assert {
+      member: list(by_period.values()) for member, by_period in row["members"].items()
+    } == {f"in-bse-fin:{member}": [float(value)] for member, value in _SEGMENTS.items()}
+
+
+def test_real_taxonomy_four_segment_rows_stay_four(tmp_path: Path):
+  from xbrlkit.serve import tools
+  from xbrlkit.serve.session import FilingSession
+
+  config = Config(arelle_offline=True, taxonomy_fetch=False)
+  model = _bajaj_model(tmp_path, config)
   loaded = FilingSession(config).put("bajaj", model, "synthetic")
   grid = tools.fact_grid(loaded, ["SegmentRevenue"], include_dimensions=True)
   assert [(r["dims"][0]["member"], r["value"]) for r in grid["rows"]] == [
