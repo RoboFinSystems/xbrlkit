@@ -1009,6 +1009,157 @@ def test_member_budget_bounds_a_large_cube(model):
   assert len(operating["members"]) == 199  # 200 kept, one of them on another row
 
 
+def _holdings(model: XbrlModel, count: int) -> LoadedFiling:
+  """The lease-cost cube refilled as a schedule: ``count`` members named by a
+  sentence each, the way a fund names a holding."""
+  many = model.model_copy(deep=True)
+  arcs = next(
+    n for n in many.networks if n.kind == "definition" and n.role_uri == COST_ROLE
+  ).arcs
+  for i in range(count):
+    q = (
+      f"acme:Holding{i:03d}" + "FirstLienLoanDueTwentyThirtyReferenceRateAndSpread" * 4
+    )
+    many.concepts[q] = Concept(
+      qname=q, namespace=ACME, name=q.split(":")[1], is_domain_member=True
+    )
+    arcs.append(
+      Arc(from_qname="us-gaap:SegmentDomain", to_qname=q, arcrole=DIM_DOMAIN_MEMBER)
+    )
+    for j, concept in enumerate(
+      ("us-gaap:OperatingLeaseCost", "us-gaap:VariableLeaseCost", "us-gaap:LeaseCost")
+    ):
+      many.facts.append(
+        XbrlFact(
+          id=f"h{i}-{j}",
+          concept_qname=concept,
+          period_id="D-2024",
+          unit_id="usd",
+          entity_cik="0001234567",
+          dims=[DimQualifier(axis_qname=SEGMENT_AXIS, member_qname=q)],
+          value_str="1",
+          numeric_value=1.0,
+          decimals="0",
+          value_kind="numeric",
+        )
+      )
+  text, sections = build_text(many, html=None)
+  return LoadedFiling(
+    id="holdings", source="memory", model=many, text=text, sections=sections
+  )
+
+
+def test_a_schedule_of_long_member_names_fits_one_response(model):
+  from xbrlkit.serve.server import MAX_RESULT_CHARS
+
+  lf = _holdings(model, 400)
+  for kwargs in ({}, {"max_members": 200}):
+    out = tools.information_block(lf, "Lease Cost", whole=False, **kwargs)
+    size = len(json.dumps(out, default=str, ensure_ascii=False))
+    # The server clips a longer result mid-document, which no client can parse.
+    assert size < MAX_RESULT_CHARS, kwargs
+    assert out["members_omitted"] > 0
+    (axis,) = out["axes"]
+    # The axis lists the names it has room for and counts the rest.
+    assert 0 < len(axis["members"]) < 64
+    assert axis["members_omitted"] == 403 - len(axis["members"])
+
+
+def test_a_page_of_rows_ends_at_its_character_budget(model, monkeypatch):
+  lf = _holdings(model, 3)
+  whole = tools.information_block(lf, "Lease Cost", whole=False)
+  assert not whole["truncated"]
+
+  monkeypatch.setattr(tools, "BLOCK_ROW_CHARS", 600)
+  first = tools.information_block(lf, "Lease Cost", whole=False)
+  assert first["truncated"] and 0 < first["row_count"] < whole["row_count"]
+  seen = list(first["rows"])
+  page = first
+  while page["truncated"]:
+    page = tools.information_block(
+      lf, "Lease Cost", offset=page["next_offset"], whole=False
+    )
+    seen.extend(page["rows"])
+  # Paging by the budget loses no row and repeats none.
+  assert [r["concept"] for r in seen] == [r["concept"] for r in whole["rows"]]
+
+
+def test_a_typed_member_is_listed_by_its_name_alone(model):
+  holding = (
+    "Debt Investments Acme Holdings First-lien loan (GBP 9,953 par): due 12/2030"
+  )
+  typed = _with(
+    model,
+    facts=[
+      XbrlFact(
+        id="t1",
+        concept_qname="us-gaap:OperatingLeaseCost",
+        period_id="D-2024",
+        unit_id="usd",
+        entity_cik="0001234567",
+        dims=[DimQualifier(axis_qname=SEGMENT_AXIS, typed_value=holding)],
+        value_str="5",
+        numeric_value=5.0,
+        value_kind="numeric",
+      )
+    ],
+  )
+  text, sections = build_text(typed, html=None)
+  lf = LoadedFiling(
+    id="typed", source="memory", model=typed, text=text, sections=sections
+  )
+  out = tools.information_block(lf, "Lease Cost", member="Acme Holdings", whole=False)
+  (axis,) = out["axes"]
+  # A typed member has no concept, so no label: its name is not repeated,
+  # and never cut at a colon as a qname would be.
+  assert axis["members"] == [{"member": holding, "facts": 1}]
+
+
+def test_a_period_in_two_units_keeps_both_values(model):
+  """A fund reports a foreign holding's fair value in dollars and in the
+  holding's own currency: two facts on one concept, member and period."""
+  both = model.model_copy(
+    update={"units": [*model.units, Unit(id="gbp", measure="iso4217:GBP")]}
+  )
+  local = _breakdown(
+    "gbp1", "us-gaap:OperatingLeaseCost", "acme:WidgetsMember", "D-2024"
+  )
+  local = local.model_copy(
+    update={"unit_id": "gbp", "numeric_value": 9704.0, "value_str": "9704"}
+  )
+  total = next(
+    f
+    for f in model.facts
+    if f.concept_qname == "us-gaap:OperatingLeaseCost"
+    and not f.dims
+    and f.period_id == "D-2024"
+  ).model_copy(
+    update={"id": "gbp2", "unit_id": "gbp", "numeric_value": 1.0, "value_str": "1"}
+  )
+  both = _with(both, facts=[local, total])
+  text, sections = build_text(both, html=None)
+  lf = LoadedFiling(
+    id="both", source="memory", model=both, text=text, sections=sections
+  )
+
+  out = tools.information_block(lf, "Lease Cost", whole=False)
+  row = next(r for r in out["rows"] if r["concept"] == "us-gaap:OperatingLeaseCost")
+  cell = row["members"]["acme:WidgetsMember"]["2024-01-01..2024-12-31"]
+  # Neither value replaces the other; the filing's own currency comes first.
+  assert list(cell) == ["iso4217:USD", "iso4217:GBP"]
+  assert cell["iso4217:GBP"] == 9704.0
+  assert list(row["values"]["2024-01-01..2024-12-31"]) == ["iso4217:USD", "iso4217:GBP"]
+  # A period in one unit stays a bare number.
+  assert isinstance(row["values"]["2023-01-01..2023-12-31"], float)
+
+  stated = tools.statement(lf, "Lease Cost")
+  line = next(r for r in stated["rows"] if r["concept"] == "us-gaap:OperatingLeaseCost")
+  assert list(line["values"]["2024-01-01..2024-12-31"]) == [
+    "iso4217:USD",
+    "iso4217:GBP",
+  ]
+
+
 def test_column_budget_marks_rows_and_never_blanks_one(model):
   """A wide block keeps eight columns at least, then only what the budget
   allows; a row says how many columns it lost, and a row whose facts all
