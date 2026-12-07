@@ -122,13 +122,14 @@ the holon (`rs:undeclared`) and Tavi (the `rs:undeclared` concept property),
 and an information block takes such a member on an axis its cube or its
 presentation holds, since no domain or presentation can list it.
 
-In NSE results filings the member name's leading word names the column of the
+In the NSE results filings checked so far (GALLISPAT, BALLARPUR, BAJAJHIND,
+RELIGARE, ZEELEARN), the member name's leading word matches the column of the
 results form (`One…` the current quarter, `Four…` the year to date: the
-half-year in Q2, nine months in Q3) and its two-digit suffix names the segment,
-so segments line up by the suffix across columns (GALLISPAT, BALLARPUR,
-BAJAJHIND, RELIGARE, ZEELEARN). The context's period still decides: HSIL's
-December 2021 filing carries `Four…` nine-month values under a quarter-dated
-context, the same family as #122.
+half-year in Q2, nine months in Q3), and within a filing the two-digit suffix
+lines the segments up across columns. The name must not be used to assign a
+fact's period: HSIL's December 2021 filing carries `Four…` nine-month values
+under a quarter-dated context (the same family as #122); the context's period
+decides.
 
 `parse_report.undeclared_member_facts` counts the facts placed under such a
 member and `parse_report.undeclared_members` counts them by axis (each entry has
