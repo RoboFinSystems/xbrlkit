@@ -93,7 +93,12 @@ Two things that go wrong here:
   `in-bse-fin:FourReportableSegmentRevenue02Member`. The facts are kept and the
   member is the filing's own; in `fact_grid` it reads as a qname with no label,
   so name the segment from the filing's own description facts if it has them,
-  and say the taxonomy gives no label.
+  and say the taxonomy gives no label. The member name's leading word names the
+  column of NSE's results form (`One…` the current quarter, `Four…` the year to
+  date: the half-year in Q2, nine months in Q3) and its two-digit suffix names
+  the segment, so line segments up across columns by the suffix. Check the
+  period anyway: HSIL's December 2021 filing puts `Four…` nine-month values
+  under a quarter-dated context (the same family as xbrlkit #122).
 - **Take periods from `describe_filing`.** These filings name their periods in
   their own way (`OneD`, `FourD`). Use the keys `describe_filing` returns, and
   say when a period was re-dated or rebuilt from the filing's own date facts.

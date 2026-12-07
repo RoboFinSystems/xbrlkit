@@ -115,13 +115,25 @@ and the 2020 taxonomy declares only `ReportableSegments1Member` to `7Member` on
 that axis. Arelle resolves no concept for such a member. The facts are not
 dropped and keep their value: the fact's qualifier carries the member as filed
 (Arelle's `memberQname`, read from the instance), and the model registers a
-minimal `Concept` for it with only the qname, namespace and name from the filing
-and every other field at its default. It has no label, type or period type
-because the taxonomy gives none.
+minimal `Concept` for it with only the qname, namespace and name from the filing,
+marked `is_undeclared`, and every other field at its default. It has no label,
+type or period type because the taxonomy gives none. The mark travels through
+the holon (`rs:undeclared`) and Tavi (the `rs:undeclared` concept property),
+and an information block takes such a member on an axis its cube or its
+presentation holds, since no domain or presentation can list it.
+
+In NSE results filings the member name's leading word names the column of the
+results form (`One…` the current quarter, `Four…` the year to date: the
+half-year in Q2, nine months in Q3) and its two-digit suffix names the segment,
+so segments line up by the suffix across columns (GALLISPAT, BALLARPUR,
+BAJAJHIND, RELIGARE, ZEELEARN). The context's period still decides: HSIL's
+December 2021 filing carries `Four…` nine-month values under a quarter-dated
+context, the same family as #122.
 
 `parse_report.undeclared_member_facts` counts the facts placed under such a
 member and `parse_report.undeclared_members` counts them by axis (each entry has
-the axis, the fact count and a sample of the members). A fact with undeclared
+the axis, the fact count, a sample of up to five members and `member_count`,
+the number of distinct members). A fact with undeclared
 members on two axes is counted once in the total and once under each axis. The
 load warning and `describe_filing` carry the same counts. In `fact_grid` such a
 member reads as a bare qname with no label. The minimal concept also appears in

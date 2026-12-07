@@ -199,6 +199,10 @@ class InformationBlock:
   # to the members it lists.
   presents_members: bool = False
   hypercubes: list[Hypercube] = field(default_factory=list)
+  # The members the filing names and no taxonomy declares (concepts marked
+  # ``is_undeclared``): no domain or presentation can list them, so the section
+  # takes one on any axis it holds.
+  undeclared_members: frozenset[str] = frozenset()
 
   @property
   def id(self) -> str:
@@ -233,6 +237,10 @@ class InformationBlock:
     domain, or a presentation tree that shows every axis and, when it lists
     members, each member. A filer that presents a breakdown without a cube,
     or presents a member its cube's domain omits, still shows it.
+
+    A member the taxonomy never declares (its concept marked ``is_undeclared``)
+    can be in no domain and no presentation, so on an axis the cube or the
+    presentation holds it is taken as that axis's member.
     """
     if not fact.dims:
       return True
@@ -241,7 +249,11 @@ class InformationBlock:
   def _cube_admits(self, fact: XbrlFact) -> bool:
     for cube in self.hypercubes:
       axes = {axis.qname: axis for axis in cube.axes}
-      if all(_in_domain(axes.get(d.axis_qname), d.member_qname) for d in fact.dims):
+      if all(
+        _in_domain(axes.get(d.axis_qname), d.member_qname)
+        or (d.axis_qname in axes and d.member_qname in self.undeclared_members)
+        for d in fact.dims
+      ):
         return True
     return False
 
@@ -252,6 +264,7 @@ class InformationBlock:
         not self.presents_members
         or d.member_qname is None
         or d.member_qname in self.concepts
+        or d.member_qname in self.undeclared_members
       )
       for d in fact.dims
     )
@@ -468,7 +481,9 @@ def plan_blocks(model: XbrlModel) -> list[InformationBlock]:
       st.definition_networks.append(network)
 
   definition_arcs = _definition_arcs(model, folds)
+  undeclared = frozenset(q for q, c in model.concepts.items() if c.is_undeclared)
   for st in by_role.values():
+    st.undeclared_members = undeclared
     if st.definition_networks:
       st.hypercubes = build_hypercubes(definition_arcs, st.role_uri)
     st.presents_members = any(

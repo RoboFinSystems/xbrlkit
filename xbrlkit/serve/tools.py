@@ -843,14 +843,19 @@ def _describe_parse_report(report: ParseReport) -> dict[str, Any]:
   if report.undeclared_members:
     out["facts_under_undeclared_members"] = report.undeclared_member_facts
     out["undeclared_members"] = [
-      {"axis": u.axis, "facts": u.facts, "members": u.members}
+      {
+        "axis": u.axis,
+        "facts": u.facts,
+        "members": u.members,
+        "member_count": u.member_count,
+      }
       for u in report.undeclared_members
     ]
     notes.append(
       "an undeclared member is named by the filing and declared by no taxonomy "
       "it loaded; the facts are in the model with the member as filed, a qname "
       "whose concept has no label or type (the taxonomy gives none), and "
-      "`members` samples them. They are "
+      "`members` samples them (`member_count` says how many there are). They are "
       "counted by axis, a fact under two undeclared members once under each"
     )
   out["note"] = "; ".join(notes) + "."

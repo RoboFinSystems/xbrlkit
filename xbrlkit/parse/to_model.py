@@ -330,6 +330,8 @@ class _ParseTally:
   )
   undeclared_by_axis: dict[str, UndeclaredMembers] = field(default_factory=dict)
   undeclared_facts: int = 0
+  # Every distinct undeclared member per axis, for the count beside the sample.
+  undeclared_seen: dict[str, set[str]] = field(default_factory=dict)
 
   def undeclared_members(self, found: list[tuple[str, str]]) -> None:
     """Count one fact's undeclared explicit members, as (axis, member) pairs."""
@@ -339,8 +341,12 @@ class _ParseTally:
     for axis, member in found:
       group = self.undeclared_by_axis.setdefault(axis, UndeclaredMembers(axis=axis))
       group.facts += 1
-      if member not in group.members and len(group.members) < _DROPPED_CONCEPT_SAMPLE:
-        group.members.append(member)
+      seen = self.undeclared_seen.setdefault(axis, set())
+      if member not in seen:
+        seen.add(member)
+        group.member_count += 1
+        if len(group.members) < _DROPPED_CONCEPT_SAMPLE:
+          group.members.append(member)
 
   def drop(self, reason: DropReason, context_id: str | None, fact: Any) -> None:
     group = self.groups.setdefault(
@@ -927,15 +933,18 @@ def _register_undeclared_member(
 
   The model holds a :class:`Concept` for every qname the slice touches, and the
   serializers read an explicit member through it. Only what the filing states is
-  set: the qname, its namespace and its name. Every other field stays at the
-  model default; nothing the taxonomy would say (a label, a period type, a type,
-  a flag) is invented.
+  set: the qname, its namespace and its name, and the concept is marked
+  ``is_undeclared`` so an information block can take the member on an axis it
+  holds. Every other field stays at the model default; nothing the taxonomy
+  would say (a label, a period type, a type, a flag) is invented.
   """
   qname = str(filed)
   if qname in concepts:
     return
   namespace = getattr(filed, "namespaceURI", None) or ""
-  concepts[qname] = Concept(qname=qname, namespace=namespace, name=filed.localName)
+  concepts[qname] = Concept(
+    qname=qname, namespace=namespace, name=filed.localName, is_undeclared=True
+  )
   if namespace:
     namespaces.add(namespace)
 

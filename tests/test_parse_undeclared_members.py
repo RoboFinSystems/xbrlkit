@@ -5,12 +5,13 @@ NSE results filings name explicit members their taxonomy has no concept for
 are ``ReportableSegments1Member`` to ``7``). Arelle resolves no concept for
 such a member, so the fact kept its axis and lost its member: four segment
 rows read as one. The parse now keeps the member as the filing wrote it,
-registers a minimal concept for it (qname, namespace and name only), and
-counts those facts by axis in ``parse_report``.
+registers a minimal concept for it (qname, namespace and name, marked
+``is_undeclared``), and counts those facts by axis in ``parse_report``. An
+information block takes such a member on an axis it holds (#158 review).
 
 The synthetic instances load offline against a small schema that declares two
 axes (one explicit, one typed) and one member of each explicit axis. The last
-test reads the same pattern against the real 2020 Ind AS taxonomy and skips
+two tests read the same pattern against the real 2020 Ind AS taxonomy and skip
 unless that archive is in the cache (``xbrlkit cache taxonomy add <zip>``).
 No NSE filing is in this repo.
 """
@@ -151,7 +152,10 @@ def test_the_registered_concept_holds_only_what_the_filing_states(tmp_path: Path
     "SegTwoMember",
   )
   assert concept == Concept(
-    qname="t:SegTwoMember", namespace="http://example.com/t", name="SegTwoMember"
+    qname="t:SegTwoMember",
+    namespace="http://example.com/t",
+    name="SegTwoMember",
+    is_undeclared=True,
   )
   assert concept.labels == [] and concept.pref_label is None
   assert concept.period_type is None and concept.item_type is None
@@ -263,7 +267,12 @@ def test_the_load_warning_and_describe_filing_say_it(
     report = payload["parse_report"]
     assert report["facts_under_undeclared_members"] == 2
     assert report["undeclared_members"] == [
-      {"axis": "t:SegAxis", "facts": 2, "members": ["t:SegTwoMember"]}
+      {
+        "axis": "t:SegAxis",
+        "facts": 2,
+        "members": ["t:SegTwoMember"],
+        "member_count": 1,
+      }
     ]
     assert "taxonomy" in report["note"] and "no label" in report["note"]
   # fact_grid reads the member as a qname with no label
@@ -309,7 +318,6 @@ MARKED_AND_DECLARED = (
 )
 
 
-@pytest.mark.xfail(strict=True, reason="#158 review: the mark is not on Concept yet")
 def test_only_the_minimal_concept_is_marked_undeclared(tmp_path: Path):
   model = _parse(tmp_path, MARKED_AND_DECLARED)
 
@@ -319,7 +327,6 @@ def test_only_the_minimal_concept_is_marked_undeclared(tmp_path: Path):
   assert [q for q, c in model.concepts.items() if c.is_undeclared] == ["t:SegTwoMember"]
 
 
-@pytest.mark.xfail(strict=True, reason="#158 review: the mark is not on Concept yet")
 def test_the_mark_survives_holon_and_tavi(tmp_path: Path):
   from xbrlkit.deserialize.holon import from_holon_json
   from xbrlkit.deserialize.tavi import from_tavi_json
@@ -334,7 +341,6 @@ def test_the_mark_survives_holon_and_tavi(tmp_path: Path):
     assert back.concepts["t:SegOneMember"].is_undeclared is False
 
 
-@pytest.mark.xfail(strict=True, reason="#158 review: no member count yet")
 def test_the_member_count_stands_beside_the_sample(
   tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
@@ -368,7 +374,6 @@ def test_the_member_count_stands_beside_the_sample(
   assert len(report["undeclared_members"][0]["members"]) == 5
 
 
-@pytest.mark.xfail(strict=True, reason="#158 review: admits refuses the member")
 def test_a_block_takes_an_undeclared_member_only_on_an_axis_it_holds():
   from tests.test_information_block import (
     COST_ROLE,
@@ -486,7 +491,6 @@ def _bajaj_model(tmp_path: Path, config: Config) -> XbrlModel:
       close(mx.modelManager.cntlr)
 
 
-@pytest.mark.xfail(strict=True, reason="#158 review: admits refuses the members")
 def test_real_taxonomy_segment_block_admits_the_four_rows(tmp_path: Path):
   from xbrlkit.serve import tools
   from xbrlkit.serve.session import FilingSession

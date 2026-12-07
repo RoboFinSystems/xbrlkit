@@ -342,6 +342,9 @@ def _add_elements(g: Graph, model: XbrlModel, ns: Mapping[str, str]) -> None:
       g.add((uri, RS.baseType, Literal(concept.base_xsd_type)))
     if concept.nillable:
       g.add((uri, RS.nillable, Literal(True, datatype=XSD.boolean)))
+    if concept.is_undeclared:
+      # A member the filing names and no taxonomy declares (xbrlkit #157).
+      g.add((uri, RS.undeclared, Literal(True, datatype=XSD.boolean)))
     if concept.pref_label:
       g.add((uri, SKOS.prefLabel, Literal(concept.pref_label)))
     _add_labels(g, uri, concept)

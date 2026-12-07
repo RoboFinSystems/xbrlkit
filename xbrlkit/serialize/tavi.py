@@ -1109,6 +1109,8 @@ def _concept_properties(concept: Concept) -> list[dict[str, object]]:
   properties: list[dict[str, object]] = []
   if concept.balance:
     properties.append({"property": "xbrla:balance", "value": concept.balance})
+  if concept.is_undeclared:
+    properties.append({"property": "rs:undeclared", "value": True})
   return properties
 
 
@@ -1413,6 +1415,9 @@ REPORT_PROPERTIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
   ("rs:structureId", "xs:string", ("xbrl:networkObject", "xbrl:factObject")),
   ("rs:factSetId", "xs:string", ("xbrl:networkObject",)),
   ("rs:structureOrder", "xs:integer", ("xbrl:networkObject",)),
+  # A member the filing names and no taxonomy it loaded declares (xbrlkit
+  # #157): written as a concept object, since no domain lists it.
+  ("rs:undeclared", "xs:boolean", ("xbrl:conceptObject",)),
 )
 
 
@@ -1456,6 +1461,8 @@ def _report_properties_used(model: XbrlModel) -> set[str]:
       used.update(str(entry["property"]) for entry in _network_properties(network))
   if any(fact.structure_id for fact in model.facts):
     used.add("rs:structureId")
+  if any(concept.is_undeclared for concept in model.concepts.values()):
+    used.add("rs:undeclared")
   return used
 
 
