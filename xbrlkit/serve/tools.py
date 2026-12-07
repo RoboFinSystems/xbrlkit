@@ -88,6 +88,16 @@ MAX_BLOCK_ROWS = 400
 # cube is bounded, a small table is never cut. `max_members` is the caller's
 # explicit ceiling when given.
 BLOCK_MEMBER_CHARS = 16_000
+# The ceiling when the caller names `max_members`: a schedule keyed by a typed
+# axis carries a sentence per member, and a dozen of those fill a response.
+BLOCK_MEMBER_CHARS_MAX = 30_000
+# Member names listed under the block's axes, shared between them.
+BLOCK_AXIS_CHARS = 8_000
+# A page of rows ends at this many characters as well as at `max_rows`: a
+# schedule's presentation tree lists its members by the hundred, and four
+# hundred headers alone fill a response.
+BLOCK_ROW_CHARS = 34_000
+BLOCK_AXIS_CHARS_MIN = 1_500
 BLOCK_COLUMN_CHARS = 16_000
 MEMBER_CELL_CHARS = 36
 MAX_BLOCK_MEMBERS_CAP = 200
@@ -151,6 +161,7 @@ class Index:
   definition: list[Network]
   concept_roles: dict[str, list[str]] = field(default_factory=dict)
   classification: dict[str, str | None] = field(default_factory=dict)
+  unit_facts: dict[str, int] = field(default_factory=dict)
 
 
 def index_for(lf: LoadedFiling) -> Index:
@@ -159,8 +170,11 @@ def index_for(lf: LoadedFiling) -> Index:
     return cached
   model = lf.model
   by_concept: dict[str, list[XbrlFact]] = defaultdict(list)
+  unit_facts: dict[str, int] = defaultdict(int)
   for f in model.facts:
     by_concept[f.concept_qname].append(f)
+    if f.unit_id:
+      unit_facts[f.unit_id] += 1
   presentation = [n for n in model.networks if n.kind == "presentation"]
   concept_roles: dict[str, list[str]] = defaultdict(list)
   classification: dict[str, str | None] = {}
@@ -180,6 +194,7 @@ def index_for(lf: LoadedFiling) -> Index:
     calculation=[n for n in model.networks if n.kind == "calculation"],
     definition=[n for n in model.networks if n.kind == "definition"],
     concept_roles=dict(concept_roles),
+    unit_facts=dict(unit_facts),
     classification=classification,
   )
   lf._index = idx  # pyright: ignore[reportAttributeAccessIssue]
@@ -311,6 +326,36 @@ def _dedup(facts: list[XbrlFact]) -> list[XbrlFact]:
 
 def _consolidated(facts: list[XbrlFact]) -> list[XbrlFact]:
   return [f for f in facts if not f.dims]
+
+
+NO_UNIT = "(no unit)"
+
+
+def _set_cell(
+  cells: dict[str, dict[str | None, Any]], key: str, f: XbrlFact, value: Any
+) -> None:
+  """File one fact's value under its period and unit, so a second unit for
+  the same period is kept beside the first instead of replacing it."""
+  cells.setdefault(key, {})[f.unit_id] = value
+
+
+def _cells_view(cells: dict[str, dict[str | None, Any]], idx: Index) -> dict[str, Any]:
+  """Period → value. A period reported in one unit is the bare value; one
+  reported in several — a holding's fair value in dollars and in its own
+  currency — is unit → value, the filing's most-used unit first, because
+  neither number is the other's duplicate."""
+  out: dict[str, Any] = {}
+  for key, by_unit in cells.items():
+    if len(by_unit) == 1:
+      out[key] = next(iter(by_unit.values()))
+      continue
+    ranked = sorted(by_unit, key=lambda u: (-idx.unit_facts.get(u or "", 0), u or ""))
+    view: dict[str, Any] = {}
+    for u in ranked:
+      unit = idx.units.get(u or "")
+      view[unit.measure if unit else (u or NO_UNIT)] = by_unit[u]
+    out[key] = view
+  return out
 
 
 def _span_days(p: Period | None) -> int:
@@ -1475,24 +1520,27 @@ def statement(
     if concept is not None and concept.is_abstract:
       row["abstract"] = True
     else:
-      values: dict[str, Any] = {}
+      cells: dict[str, dict[str | None, Any]] = {}
       for f in _dedup(_consolidated(idx.by_concept.get(qname, []))):
         p = idx.periods.get(f.period_id)
         key = _period_key(p)
         if key is None:
           continue
         if f.is_nil:
-          values[key] = None
+          _set_cell(cells, key, f, None)
         elif f.value_kind == "numeric":
-          values[key] = f.numeric_value
+          _set_cell(cells, key, f, f.numeric_value)
         else:
           text = _strip_html(f.value_str or "")
-          values[key] = (
-            text if len(text) <= TEXT_PREVIEW else f"[text {len(text)} chars]"
+          _set_cell(
+            cells,
+            key,
+            f,
+            text if len(text) <= TEXT_PREVIEW else f"[text {len(text)} chars]",
           )
         used_periods[key] += 1
-      if values:
-        row["values"] = values
+      if cells:
+        row["values"] = _cells_view(cells, idx)
     return row
 
   def visit(
@@ -1913,6 +1961,7 @@ def information_block(
   dimensional: dict[str, list[tuple[str, XbrlFact]]] = defaultdict(list)
   text_facts: dict[str, XbrlFact] = {}
   member_counts: dict[str, int] = defaultdict(int)
+  member_rows: dict[str, set[str]] = defaultdict(set)
   axis_member_counts: dict[tuple[str, str], int] = defaultdict(int)
   for f in _dedup(membership.get(st.role_uri, [])):
     if _is_text_block(model, f):
@@ -1926,22 +1975,24 @@ def information_block(
       continue
     dimensional[f.concept_qname].append((key, f))
     member_counts[key] += 1
+    member_rows[key].add(f.concept_qname)
     for d in f.dims:
       axis_member_counts[(d.axis_qname, d.member_qname or d.typed_value or "")] += 1
   ranked = sorted(member_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+  # A member's key is written once on every row it reports, so a typed
+  # member — a holding named by a sentence — costs its length per row.
   kept_members: list[str] = []
-  if member_limit is not None:
-    kept_members = [k for k, _ in ranked[:member_limit]]
-  else:
-    spent = 0
-    for key, n in ranked:
-      cost = len(key) + MEMBER_CELL_CHARS * n
-      if kept_members and (
-        spent + cost > BLOCK_MEMBER_CHARS or len(kept_members) >= MAX_BLOCK_MEMBERS_CAP
-      ):
-        break
-      kept_members.append(key)
-      spent += cost
+  member_chars = BLOCK_MEMBER_CHARS if member_limit is None else BLOCK_MEMBER_CHARS_MAX
+  member_count = MAX_BLOCK_MEMBERS_CAP if member_limit is None else member_limit
+  spent = 0
+  for key, n in ranked:
+    cost = len(key) * len(member_rows[key]) + MEMBER_CELL_CHARS * n
+    if kept_members and (
+      spent + cost > member_chars or len(kept_members) >= member_count
+    ):
+      break
+    kept_members.append(key)
+    spent += cost
   keep_members = set(kept_members)
   members_omitted = len(member_counts) - len(kept_members)
 
@@ -1975,6 +2026,7 @@ def information_block(
   used_periods: dict[str, int] = defaultdict(int)
   truncated = False
   walked = 0
+  row_chars = 0
   page_trail: tuple[str, ...] = ()
 
   def cell(f: XbrlFact) -> Any:
@@ -1988,15 +2040,17 @@ def information_block(
   def visit(
     qname: str, depth: int, label_role: str | None, trail: tuple[str, ...]
   ) -> None:
-    nonlocal truncated, walked, page_trail
-    if len(rows) >= max_rows:
+    nonlocal truncated, walked, row_chars, page_trail
+    if len(rows) >= max_rows or row_chars >= BLOCK_ROW_CHARS:
       truncated = True
       return
     walked += 1
     if walked > offset:
       if not rows:
         page_trail = trail
-      rows.append(row_at(qname, depth, label_role))
+      row = row_at(qname, depth, label_role)
+      rows.append(row)
+      row_chars += len(json.dumps(row, default=str, ensure_ascii=False))
     if qname in trail or depth > 14:
       return
     for arc in children.get(qname, []):
@@ -2021,14 +2075,15 @@ def information_block(
     if structural:
       row["abstract"] = True
     else:
-      values: dict[str, Any] = {}
+      value_cells: dict[str, dict[str | None, Any]] = {}
       for f in consolidated.get(qname, []):
         key = _period_key(idx.periods.get(f.period_id))
         if key is None:
           continue
-        values[key] = cell(f)
+        _set_cell(value_cells, key, f, cell(f))
         used_periods[key] += 1
-      by_member: dict[str, dict[str, Any]] = {}
+      values = _cells_view(value_cells, idx)
+      member_cells: dict[str, dict[str, dict[str | None, Any]]] = {}
       breakdowns = dimensional.get(qname, [])
       if breakdowns:
         keys_here = {mkey for mkey, _ in breakdowns}
@@ -2043,14 +2098,14 @@ def information_block(
           key = _period_key(idx.periods.get(f.period_id))
           if key is None:
             continue
-          by_member.setdefault(mkey, {})[key] = cell(f)
+          _set_cell(member_cells.setdefault(mkey, {}), key, f, cell(f))
           used_periods[key] += 1
         if len(keys_here) > len(shown):
           row["members_omitted"] = len(keys_here) - len(shown)
       if values:
         row["values"] = values
-      if by_member:
-        row["members"] = by_member
+      if member_cells:
+        row["members"] = {m: _cells_view(c, idx) for m, c in member_cells.items()}
     return row
 
   for root in roots:
@@ -2144,26 +2199,37 @@ def information_block(
       row["periods_omitted"] = len(row_periods) - len(shown)
 
   # The section's axes, with the members that carry facts here.
+  # A typed member has no concept behind it: its name is its only label (and
+  # no qname to cut at a colon), and a schedule's worth of them is bounded by
+  # length as well as by count.
   axes_out: list[dict[str, Any]] = []
+  axis_chars = max(BLOCK_AXIS_CHARS_MIN, BLOCK_AXIS_CHARS // max(1, len(st.axes)))
   for axis in st.axes:
     present = sorted(
       ((m, n) for (a, m), n in axis_member_counts.items() if a == axis.qname and m),
       key=lambda kv: (-kv[1], kv[0]),
     )
+    listed: list[dict[str, Any]] = []
+    listed_chars = 0
+    for m, n in present[:AXIS_MEMBERS_LISTED]:
+      item: dict[str, Any] = {"member": m}
+      concept = model.concepts.get(m)
+      label = _pref_label(concept, m) if concept is not None else None
+      if label and label != m:
+        item["label"] = label
+      item["facts"] = n
+      cost = len(m) + len(label or "") + MEMBER_CELL_CHARS
+      if listed and listed_chars + cost > axis_chars:
+        break
+      listed.append(item)
+      listed_chars += cost
     entry: dict[str, Any] = {
       "axis": axis.qname,
       "label": _pref_label(model.concepts.get(axis.qname), axis.qname),
-      "members": [
-        {
-          "member": m,
-          "label": _pref_label(model.concepts.get(m), m),
-          "facts": n,
-        }
-        for m, n in present[:AXIS_MEMBERS_LISTED]
-      ],
+      "members": listed,
     }
-    if len(present) > AXIS_MEMBERS_LISTED:
-      entry["members_omitted"] = len(present) - AXIS_MEMBERS_LISTED
+    if len(present) > len(listed):
+      entry["members_omitted"] = len(present) - len(listed)
     if axis.default:
       entry["default"] = axis.default
     if axis.typed:
@@ -2296,7 +2362,9 @@ def information_block(
     "rows follow the presentation tree, `abstract` marking headers, axes, "
     "domains and members; `values` are consolidated (no "
     "dimensional qualifier), `members` the same row broken out by this "
-    "section's own axes — a member key joins one member per axis; "
+    "section's own axes — a member key joins one member per axis; a period "
+    "reported in more than one unit is an object of unit → value, the filing's "
+    "most-used unit first; "
     "`members_omitted` and `periods_omitted` on a row count the breakdowns "
     "and columns dropped from it, and a row is never left blank by either cut; "
     "`calculation` lists each total's children with weights, how many of the "

@@ -569,7 +569,8 @@ def build_server(
       "describe_filing; under the product profile a kind also works "
       "(balance_sheet, income_statement, cash_flow_statement, equity_statement, "
       "or a phrase like 'balance sheet'). `periods` limits the columns to those "
-      "keys, end dates, or years; otherwise the most recent eight. A "
+      "keys, end dates, or years; otherwise the most recent eight. A value "
+      "reported in more than one unit comes as unit → value. A "
       "`truncated` response continues from its `next_offset` as `offset`."
     ),
     structured_output=False,
@@ -677,8 +678,11 @@ def build_server(
       "disclosures first for the family index, and narrow this one with "
       "`member` or `periods` when part of the block answers the question. "
       "`block` is an id from disclosures or describe_filing, a name or "
-      "part of one, or a role URI. A `truncated` response continues from its "
-      "`next_offset` as `offset`."
+      "part of one, or a role URI. A value reported in more than one unit — a "
+      "holding's fair value in dollars and in its own currency — comes as unit "
+      "→ value, the filing's most-used unit first. A `truncated` response "
+      "continues from its `next_offset` as `offset`; a block with long member "
+      "names pages sooner than `max_rows`."
     ),
     structured_output=False,
   )
