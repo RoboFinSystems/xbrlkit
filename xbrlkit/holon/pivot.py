@@ -221,7 +221,7 @@ def pivot_section(
     for column in columns:
       fact = _first(row_series, column.period_ids)
       if fact is None and column.kind == "duration":
-        for day in _balance_dates(column, binding):
+        for day in balance_dates(column.start, column.end, binding):
           fact = _first(row_series, instant_ids.get(day, ()))
           if fact is not None:
             break
@@ -324,17 +324,20 @@ def _column_rank(column: PivotColumn) -> tuple[date, int]:
   return (column.end or date.min, span)
 
 
-def _balance_dates(column: PivotColumn, binding: Binding | None) -> list[date]:
-  """The dates of the balance a row shows in a duration column.
+def balance_dates(
+  start: date | None, end: date | None, binding: Binding | None
+) -> list[date]:
+  """The dates of the balance a row shows in the duration ``start``–``end``,
+  in the order to try them.
 
   XBRL dates an opening balance at the end of the day before the period
   starts; some producers date it on the first day instead.
   """
   if binding == "start":
-    if column.start is None:
+    if start is None:
       return []
-    return [column.start - timedelta(days=1), column.start]
-  return [column.end] if column.end else []
+    return [start - timedelta(days=1), start]
+  return [end] if end else []
 
 
 def _column_used(column: PivotColumn, rows: list[PivotRow]) -> bool:
@@ -398,8 +401,8 @@ def _walk(
           qname=qname,
           abstract=abstract,
           total=qname in totals or bool(role and role.endswith(TOTAL_ROLES)),
-          binding=_binding(role),
-          negated=bool(role and "negated" in role.rsplit("/", 1)[-1]),
+          binding=role_binding(role),
+          negated=role_negated(role),
         )
       )
     # An axis heads its domain and members, which are the breakdown rows.
@@ -419,7 +422,10 @@ def _walk(
   return rows
 
 
-def _binding(role: str | None) -> Binding | None:
+def role_binding(role: str | None) -> Binding | None:
+  """Which balance a row presented under the label ``role`` shows in a
+  duration column: the one it opens with (``periodStart*``), the one it
+  closes with (``periodEnd*``), or neither."""
   if not role:
     return None
   name = role.rsplit("/", 1)[-1]
@@ -428,6 +434,13 @@ def _binding(role: str | None) -> Binding | None:
   if "periodEnd" in name:
     return "end"
   return None
+
+
+def role_negated(role: str | None) -> bool:
+  """Whether the label ``role`` is a negated one (``negatedLabel``,
+  ``negatedTotalLabel``, ``negatedPeriodStartLabel``, …): the line prints
+  its value with the sign reversed."""
+  return bool(role and "negated" in role.rsplit("/", 1)[-1])
 
 
 def _prune(rows: list[PivotRow]) -> list[PivotRow]:

@@ -543,12 +543,39 @@ def test_statement_by_kind_renders_rows_in_order(loaded: LoadedFiling) -> None:
   assert rows[0]["abstract"] is True and "values" not in rows[0]
   assert rows[1]["label"] == "Total revenues"  # the arc's preferred label
   assert rows[2]["label"] == "Less: cost of revenue"
+  # The negated label prints the value with its sign reversed, and says so.
+  assert rows[2]["values"] == {
+    "2024-01-01..2024-12-31": -600_000,
+    "2023-01-01..2023-12-31": -500_000,
+  }
+  assert rows[2]["negated"] is True
+  assert "negated" not in rows[1] and "negated" not in rows[3]
   assert rows[1]["depth"] == 1
   assert rows[1]["values"]["2024-01-01..2024-12-31"] == 1_000_450
   assert [c["key"] for c in out["columns"]] == [
     "2024-01-01..2024-12-31",
     "2023-01-01..2023-12-31",
   ]
+
+
+def test_information_block_reverses_a_negated_line_and_foots_on_facts(
+  loaded: LoadedFiling,
+) -> None:
+  out = tools.information_block(loaded, IS_ROLE, whole=False)
+  rows = {r["concept"]: r for r in out["rows"]}
+  cost = rows["us-gaap:CostOfRevenue"]
+  assert cost["label"] == "Less: cost of revenue"
+  assert cost["values"] == {
+    "2024-01-01..2024-12-31": -600_000,
+    "2023-01-01..2023-12-31": -500_000,
+  }
+  assert cost["negated"] is True
+  assert "negated" not in rows["us-gaap:Revenues"]
+  # The footing reads the facts as stated: revenue less cost (weight -1) is
+  # gross profit in both years, though the cost is shown reversed.
+  (calc,) = out["calculation"]
+  assert calc["checked"] == 2 and calc["foots"] == 2
+  assert "differences" not in calc
 
 
 def test_statement_pages_a_network_longer_than_max_rows(loaded: LoadedFiling) -> None:
@@ -643,6 +670,249 @@ def test_income_taxes_note_is_not_an_income_statement() -> None:
   assert tools.statement(lf, "comprehensive income")["statement"]["role"].endswith(
     "ComprehensiveIncome"
   )
+
+
+CF_ROLE = "http://acme.example/role/StatementOfCashFlows"
+CASH_BS_ROLE = "http://acme.example/role/CashBalance"
+START_LABEL = "http://www.xbrl.org/2003/role/periodStartLabel"
+END_LABEL = "http://www.xbrl.org/2003/role/periodEndLabel"
+FY26 = "2025-11-01..2026-10-31"
+FY25 = "2024-11-01..2025-10-31"
+
+
+def _cash_flow() -> LoadedFiling:
+  """A cash flow statement for two fiscal years ending October 31: the
+  opening cash, net income, a receivables change shown negated (stored as
+  the increase, weight -1 in operating cash flow) and broken out for one
+  segment, the operating subtotal, and the closing cash. A second network
+  shows the closing cash alone, with no duration beside it."""
+  segment_axis = "us-gaap:StatementBusinessSegmentsAxis"
+  cash_labels = [
+    Label(value="Cash", role="http://www.xbrl.org/2003/role/label"),
+    Label(value="Cash, beginning of period", role=START_LABEL),
+    Label(value="Cash, end of period", role=END_LABEL),
+  ]
+  concepts = {
+    "us-gaap:StatementOfCashFlowsAbstract": _concept(
+      "StatementOfCashFlowsAbstract", is_abstract=True, is_numeric=False, item_type=None
+    ),
+    "us-gaap:Cash": _concept(
+      "Cash", period_type="instant", balance="debit", labels=cash_labels
+    ),
+    "us-gaap:NetIncomeLoss": _concept("NetIncomeLoss", balance="credit"),
+    "us-gaap:IncreaseDecreaseInAccountsReceivable": _concept(
+      "IncreaseDecreaseInAccountsReceivable",
+      balance="credit",
+      labels=[
+        Label(
+          value="Increase (Decrease) in Accounts Receivable",
+          role="http://www.xbrl.org/2003/role/label",
+        ),
+        Label(value="(Increase) Decrease in Accounts Receivable", role=NEGATED),
+      ],
+    ),
+    "us-gaap:NetCashProvidedByUsedInOperatingActivities": _concept(
+      "NetCashProvidedByUsedInOperatingActivities", balance="debit"
+    ),
+    segment_axis: _concept(
+      "StatementBusinessSegmentsAxis", is_dimension_item=True, is_numeric=False
+    ),
+    "acme:WidgetsMember": Concept(
+      qname="acme:WidgetsMember",
+      namespace="http://acme.example/20261031",
+      name="WidgetsMember",
+      is_domain_member=True,
+      pref_label="Widgets",
+    ),
+  }
+  periods = [
+    Period(
+      id="D-2026",
+      period_type="duration",
+      start=date(2025, 11, 1),
+      end=date(2026, 10, 31),
+      duration_type="annual",
+    ),
+    Period(
+      id="D-2025",
+      period_type="duration",
+      start=date(2024, 11, 1),
+      end=date(2025, 10, 31),
+      duration_type="annual",
+    ),
+    Period(id="I-2026", period_type="instant", end=date(2026, 10, 31)),
+    Period(id="I-2025", period_type="instant", end=date(2025, 10, 31)),
+    Period(id="I-2024", period_type="instant", end=date(2024, 10, 31)),
+  ]
+  widgets = [DimQualifier(axis_qname=segment_axis, member_qname="acme:WidgetsMember")]
+
+  def fact(fid, qname, pid, value, dims=()):
+    return XbrlFact(
+      id=fid,
+      concept_qname=qname,
+      period_id=pid,
+      unit_id="usd",
+      entity_cik="0001234567",
+      dims=list(dims),
+      value_str=str(value),
+      numeric_value=float(value),
+      decimals="0",
+      value_kind="numeric",
+    )
+
+  ar = "us-gaap:IncreaseDecreaseInAccountsReceivable"
+  op = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+  root = "us-gaap:StatementOfCashFlowsAbstract"
+  facts = [
+    fact("c24", "us-gaap:Cash", "I-2024", 1_000),
+    fact("c25", "us-gaap:Cash", "I-2025", 10_200),
+    fact("c26", "us-gaap:Cash", "I-2026", 15_400),
+    fact("ni26", "us-gaap:NetIncomeLoss", "D-2026", 10_000),
+    fact("ni25", "us-gaap:NetIncomeLoss", "D-2025", 8_000),
+    fact("ar26", ar, "D-2026", 4_800),
+    fact("ar25", ar, "D-2025", -1_200),
+    fact("ar26w", ar, "D-2026", 3_000, dims=widgets),
+    fact("op26", op, "D-2026", 5_200),
+    fact("op25", op, "D-2025", 9_200),
+  ]
+  networks = [
+    Network(
+      role_uri=CF_ROLE,
+      definition="1003 - Statement - Consolidated Statements of Cash Flows",
+      kind="presentation",
+      arcs=[
+        Arc(
+          from_qname=root,
+          to_qname="us-gaap:Cash",
+          order=1,
+          preferred_label=START_LABEL,
+        ),
+        Arc(from_qname=root, to_qname="us-gaap:NetIncomeLoss", order=2),
+        Arc(from_qname=root, to_qname=ar, order=3, preferred_label=NEGATED),
+        Arc(from_qname=root, to_qname=op, order=4, preferred_label=TOTAL),
+        Arc(
+          from_qname=root,
+          to_qname="us-gaap:Cash",
+          order=5,
+          preferred_label=END_LABEL,
+        ),
+        Arc(from_qname=root, to_qname=segment_axis, order=6),
+        Arc(from_qname=segment_axis, to_qname="acme:WidgetsMember", order=1),
+      ],
+    ),
+    Network(
+      role_uri=CF_ROLE,
+      definition="1003 - Statement - Consolidated Statements of Cash Flows",
+      kind="calculation",
+      arcs=[
+        Arc(from_qname=op, to_qname="us-gaap:NetIncomeLoss", order=1, weight=1.0),
+        Arc(from_qname=op, to_qname=ar, order=2, weight=-1.0),
+      ],
+    ),
+    Network(
+      role_uri=CASH_BS_ROLE,
+      definition="1004 - Statement - Cash Balance",
+      kind="presentation",
+      arcs=[
+        Arc(
+          from_qname="us-gaap:StatementOfCashFlowsAbstract",
+          to_qname="us-gaap:Cash",
+          order=1,
+          preferred_label=END_LABEL,
+        ),
+      ],
+    ),
+  ]
+  model = XbrlModel(
+    filing=FilingMeta(
+      accession="0000000000-26-000001",
+      cik="0001234567",
+      form="10-K",
+      report_date=date(2026, 10, 31),
+    ),
+    entity=EntityIdentity(cik="0001234567", name="Acme Corp", ticker="ACME"),
+    concepts=concepts,
+    periods=periods,
+    units=[Unit(id="usd", measure="iso4217:USD")],
+    facts=facts,
+    networks=networks,
+  )
+  text, sections = build_text(model, html=None)
+  return LoadedFiling(
+    id="acme-cf", source="memory", model=model, text=text, sections=sections
+  )
+
+
+def _cash_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+  return [r for r in rows if r["concept"] == "us-gaap:Cash"]
+
+
+@pytest.mark.parametrize("tool", ["statement", "information_block"])
+def test_a_roll_forward_shows_each_years_opening_and_closing_cash(tool: str) -> None:
+  lf = _cash_flow()
+  out = (
+    tools.statement(lf, CF_ROLE)
+    if tool == "statement"
+    else tools.information_block(lf, CF_ROLE, whole=False)
+  )
+  # The balances sit in the duration columns they open and close: no column
+  # of their own.
+  assert [c["key"] for c in out["columns"]] == [FY26, FY25]
+  opening, closing = _cash_rows(out["rows"])
+  assert opening["label"] == "Cash, beginning of period"
+  assert opening["values"] == {FY26: 10_200, FY25: 1_000}
+  assert opening["balance"] == "start"
+  assert closing["label"] == "Cash, end of period"
+  assert closing["values"] == {FY26: 15_400, FY25: 10_200}
+  assert closing["balance"] == "end"
+  rows = {r["concept"]: r for r in out["rows"]}
+  # A row with neither role is unchanged.
+  assert rows["us-gaap:NetIncomeLoss"]["values"] == {FY26: 10_000, FY25: 8_000}
+  assert "balance" not in rows["us-gaap:NetIncomeLoss"]
+  # The receivables change is shown reversed, so the operating lines shown
+  # add up to the operating subtotal shown.
+  ar = rows["us-gaap:IncreaseDecreaseInAccountsReceivable"]
+  assert ar["label"] == "(Increase) Decrease in Accounts Receivable"
+  assert ar["values"] == {FY26: -4_800, FY25: 1_200}
+  assert ar["negated"] is True
+  operating = rows["us-gaap:NetCashProvidedByUsedInOperatingActivities"]["values"]
+  for key in (FY26, FY25):
+    assert (
+      rows["us-gaap:NetIncomeLoss"]["values"][key] + ar["values"][key]
+      == (operating[key])
+    )
+
+
+def test_information_block_reverses_a_negated_lines_breakdown_too() -> None:
+  out = tools.information_block(_cash_flow(), CF_ROLE, whole=False)
+  ar = next(
+    r
+    for r in out["rows"]
+    if r["concept"] == "us-gaap:IncreaseDecreaseInAccountsReceivable"
+  )
+  assert ar["members"] == {"acme:WidgetsMember": {FY26: -3_000}}
+  # The footing reads the facts as stated, not the reversed values shown.
+  (calc,) = out["calculation"]
+  assert calc["checked"] == 2 and calc["foots"] == 2
+
+
+@pytest.mark.parametrize("tool", ["statement", "information_block"])
+def test_a_closing_balance_with_no_duration_beside_it_keeps_its_date(
+  tool: str,
+) -> None:
+  lf = _cash_flow()
+  out = (
+    tools.statement(lf, CASH_BS_ROLE)
+    if tool == "statement"
+    else tools.information_block(lf, CASH_BS_ROLE, whole=False)
+  )
+  (closing,) = _cash_rows(out["rows"])
+  assert closing["values"] == {
+    "2026-10-31": 15_400,
+    "2025-10-31": 10_200,
+    "2024-10-31": 1_000,
+  }
+  assert "balance" not in closing
 
 
 def test_statement_by_role_name_and_period_filter(loaded: LoadedFiling) -> None:
