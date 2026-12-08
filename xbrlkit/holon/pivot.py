@@ -428,10 +428,11 @@ def role_binding(role: str | None) -> Binding | None:
   closes with (``periodEnd*``), or neither."""
   if not role:
     return None
-  name = role.rsplit("/", 1)[-1]
-  if "periodStart" in name:
+  # Case-blind: a negated form camel-cases the name (negatedPeriodStartLabel).
+  name = role.rsplit("/", 1)[-1].lower()
+  if "periodstart" in name:
     return "start"
-  if "periodEnd" in name:
+  if "periodend" in name:
     return "end"
   return None
 
@@ -440,7 +441,7 @@ def role_negated(role: str | None) -> bool:
   """Whether the label ``role`` is a negated one (``negatedLabel``,
   ``negatedTotalLabel``, ``negatedPeriodStartLabel``, …): the line prints
   its value with the sign reversed."""
-  return bool(role and "negated" in role.rsplit("/", 1)[-1])
+  return bool(role and "negated" in role.rsplit("/", 1)[-1].lower())
 
 
 def _prune(rows: list[PivotRow]) -> list[PivotRow]:

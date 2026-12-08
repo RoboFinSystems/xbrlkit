@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import textwrap
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -680,12 +681,13 @@ FY26 = "2025-11-01..2026-10-31"
 FY25 = "2024-11-01..2025-10-31"
 
 
-def _cash_flow() -> LoadedFiling:
+def _cash_flow(edit: Callable[[XbrlModel], None] | None = None) -> LoadedFiling:
   """A cash flow statement for two fiscal years ending October 31: the
   opening cash, net income, a receivables change shown negated (stored as
   the increase, weight -1 in operating cash flow) and broken out for one
   segment, the operating subtotal, and the closing cash. A second network
-  shows the closing cash alone, with no duration beside it."""
+  shows the closing cash alone, with no duration beside it. ``edit`` changes
+  the model before it is loaded."""
   segment_axis = "us-gaap:StatementBusinessSegmentsAxis"
   cash_labels = [
     Label(value="Cash", role="http://www.xbrl.org/2003/role/label"),
@@ -837,6 +839,8 @@ def _cash_flow() -> LoadedFiling:
     facts=facts,
     networks=networks,
   )
+  if edit is not None:
+    edit(model)
   text, sections = build_text(model, html=None)
   return LoadedFiling(
     id="acme-cf", source="memory", model=model, text=text, sections=sections
@@ -913,6 +917,248 @@ def test_a_closing_balance_with_no_duration_beside_it_keeps_its_date(
     "2024-10-31": 1_000,
   }
   assert "balance" not in closing
+
+
+NEGATED_START = "http://www.xbrl.org/2009/role/negatedPeriodStartLabel"
+NEGATED_END = "http://www.xbrl.org/2009/role/negatedPeriodEndLabel"
+TOOLS = ["statement", "information_block"]
+
+
+def _read(tool: str, lf: LoadedFiling, role: str = CF_ROLE, **kw: Any) -> dict:
+  if tool == "statement":
+    return tools.statement(lf, role, **kw)
+  return tools.information_block(lf, role, whole=False, **kw)
+
+
+def _cash_arcs(edit: Callable[[list[Arc]], None]) -> Callable[[XbrlModel], None]:
+  """An edit to the cash flow's presentation arcs."""
+  return lambda model: edit(model.networks[0].arcs)
+
+
+def _drop_cash_arc(order: int) -> Callable[[XbrlModel], None]:
+  def drop(arcs: list[Arc]) -> None:
+    arcs[:] = [
+      a for a in arcs if not (a.to_qname == "us-gaap:Cash" and a.order == order)
+    ]
+
+  return _cash_arcs(drop)
+
+
+def _relabel_cash_arc(order: int, role: str) -> Callable[[XbrlModel], None]:
+  def relabel(arcs: list[Arc]) -> None:
+    for a in arcs:
+      if a.to_qname == "us-gaap:Cash" and a.order == order:
+        a.preferred_label = role
+
+  return _cash_arcs(relabel)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+  ("order", "role", "binding", "values"),
+  [
+    (1, NEGATED_START, "start", {FY26: -10_200, FY25: -1_000}),
+    (5, NEGATED_END, "end", {FY26: -15_400, FY25: -10_200}),
+  ],
+)
+def test_a_negated_period_role_binds_and_reverses(
+  tool: str, order: int, role: str, binding: str, values: dict[str, float]
+) -> None:
+  out = _read(tool, _cash_flow(_relabel_cash_arc(order, role)))
+  assert [c["key"] for c in out["columns"]] == [FY26, FY25]
+  row = _cash_rows(out["rows"])[0 if order == 1 else 1]
+  assert row["values"] == values
+  assert row["balance"] == binding
+  assert row["negated"] is True
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_an_end_only_roll_keeps_the_balance_it_does_not_close(tool: str) -> None:
+  """No opening row: the earliest balance closes no column, so it keeps its
+  own date rather than vanishing."""
+  out = _read(tool, _cash_flow(_drop_cash_arc(1)))
+  (closing,) = _cash_rows(out["rows"])
+  assert closing["values"] == {FY26: 15_400, FY25: 10_200, "2024-10-31": 1_000}
+  assert [c["key"] for c in out["columns"]] == [FY26, FY25, "2024-10-31"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_start_only_roll_keeps_the_balance_it_does_not_open(tool: str) -> None:
+  out = _read(tool, _cash_flow(_drop_cash_arc(5)))
+  (opening,) = _cash_rows(out["rows"])
+  assert opening["values"] == {FY26: 10_200, FY25: 1_000, "2026-10-31": 15_400}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_an_opening_row_with_no_opening_balance_is_not_left_blank(tool: str) -> None:
+  """One year, only its closing balance tagged: nothing opens the column, so
+  the balance shows under its own date."""
+
+  def one_year(model: XbrlModel) -> None:
+    model.facts[:] = [f for f in model.facts if f.id in ("c26", "ni26", "ar26", "op26")]
+
+  def edit(model: XbrlModel) -> None:
+    one_year(model)
+    _drop_cash_arc(5)(model)
+
+  out = _read(tool, _cash_flow(edit))
+  (opening,) = _cash_rows(out["rows"])
+  assert opening["values"] == {"2026-10-31": 15_400}
+  assert "balance" not in opening
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_an_opening_balance_dated_both_ways_prefers_the_day_before(tool: str) -> None:
+  """A balance tagged on the day before the year starts and again on its
+  first day: the day before opens the column, the other keeps its date."""
+
+  def edit(model: XbrlModel) -> None:
+    model.periods.append(
+      Period(id="I-2025-11-01", period_type="instant", end=date(2025, 11, 1))
+    )
+    c25 = next(f for f in model.facts if f.id == "c25")
+    model.facts.append(
+      c25.model_copy(
+        update={
+          "id": "c25b",
+          "period_id": "I-2025-11-01",
+          "value_str": "999",
+          "numeric_value": 999.0,
+        }
+      )
+    )
+
+  out = _read(tool, _cash_flow(edit))
+  opening, closing = _cash_rows(out["rows"])
+  assert opening["values"] == {FY26: 10_200, FY25: 1_000, "2025-11-01": 999}
+  assert closing["values"] == {FY26: 15_400, FY25: 10_200, "2025-11-01": 999}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_asking_for_a_balance_date_finds_the_balance(tool: str) -> None:
+  """A balance date that ends no column is read as a date: the balances on
+  it show under it, as before any binding."""
+  out = _read(tool, _cash_flow(), periods=["2024-10-31"])
+  assert [c["key"] for c in out["columns"]] == ["2024-10-31"]
+  opening, closing = _cash_rows(out["rows"])
+  assert opening["values"] == {"2024-10-31": 1_000}
+  assert closing["values"] == {"2024-10-31": 1_000}
+  assert "balance" not in opening and "balance" not in closing
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_asking_for_a_year_end_binds_into_that_years_column(tool: str) -> None:
+  out = _read(tool, _cash_flow(), periods=["2026-10-31"])
+  assert [c["key"] for c in out["columns"]] == [FY26]
+  opening, closing = _cash_rows(out["rows"])
+  assert opening["values"] == {FY26: 10_200}
+  assert closing["values"] == {FY26: 15_400}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_pure_shows_the_facts_as_stated_under_their_own_dates(tool: str) -> None:
+  out = _read(tool, _cash_flow(), pure=True)
+  assert [c["key"] for c in out["columns"]] == [
+    FY26,
+    "2026-10-31",
+    FY25,
+    "2025-10-31",
+    "2024-10-31",
+  ]
+  every = {"2026-10-31": 15_400, "2025-10-31": 10_200, "2024-10-31": 1_000}
+  for row in _cash_rows(out["rows"]):
+    assert row["values"] == every
+    assert "balance" not in row and "negated" not in row
+  ar = next(
+    r
+    for r in out["rows"]
+    if r["concept"] == "us-gaap:IncreaseDecreaseInAccountsReceivable"
+  )
+  assert ar["values"] == {FY26: 4_800, FY25: -1_200}
+  assert "negated" not in ar
+  if tool == "information_block":
+    assert ar["members"] == {"acme:WidgetsMember": {FY26: 3_000}}
+
+
+DIVIDENDS = "us-gaap:PaymentsOfDividends"
+MEMO = "acme:CashFlowMemo"
+
+
+def _negated_nil_and_text(model: XbrlModel) -> None:
+  """A nil dividend line and a text line, both under a negated label."""
+  model.concepts[DIVIDENDS] = _concept("PaymentsOfDividends", balance="credit")
+  model.concepts[MEMO] = Concept(
+    qname=MEMO,
+    namespace="http://acme.example/20261031",
+    name="CashFlowMemo",
+    period_type="duration",
+    is_numeric=False,
+    item_type="stringItemType",
+    pref_label="Cash flow memo",
+  )
+  model.facts.extend(
+    [
+      XbrlFact(
+        id="dv26",
+        concept_qname=DIVIDENDS,
+        period_id="D-2026",
+        unit_id="usd",
+        entity_cik="0001234567",
+        is_nil=True,
+        value_kind="numeric",
+      ),
+      XbrlFact(
+        id="memo26",
+        concept_qname=MEMO,
+        period_id="D-2026",
+        entity_cik="0001234567",
+        value_str="No noncash investing activity.",
+        value_kind="text",
+      ),
+    ]
+  )
+  root = "us-gaap:StatementOfCashFlowsAbstract"
+  model.networks[0].arcs.extend(
+    [
+      Arc(from_qname=root, to_qname=DIVIDENDS, order=7, preferred_label=NEGATED),
+      Arc(from_qname=root, to_qname=MEMO, order=8, preferred_label=NEGATED),
+    ]
+  )
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_negated_label_marks_only_a_reversed_number(tool: str) -> None:
+  out = _read(tool, _cash_flow(_negated_nil_and_text))
+  rows = {r["concept"]: r for r in out["rows"]}
+  assert rows[DIVIDENDS]["values"] == {FY26: None}
+  assert rows[MEMO]["values"] == {FY26: "No noncash investing activity."}
+  assert "negated" not in rows[DIVIDENDS] and "negated" not in rows[MEMO]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_negated_label_reverses_every_unit_of_a_value(tool: str) -> None:
+  def in_euros(model: XbrlModel) -> None:
+    model.units.append(Unit(id="eur", measure="iso4217:EUR"))
+    ar26 = next(f for f in model.facts if f.id == "ar26")
+    model.facts.append(
+      ar26.model_copy(
+        update={
+          "id": "ar26e",
+          "unit_id": "eur",
+          "value_str": "4400",
+          "numeric_value": 4_400.0,
+        }
+      )
+    )
+
+  out = _read(tool, _cash_flow(in_euros))
+  ar = next(
+    r
+    for r in out["rows"]
+    if r["concept"] == "us-gaap:IncreaseDecreaseInAccountsReceivable"
+  )
+  assert ar["values"][FY26] == {"iso4217:USD": -4_800, "iso4217:EUR": -4_400}
+  assert ar["negated"] is True
 
 
 def test_statement_by_role_name_and_period_filter(loaded: LoadedFiling) -> None:

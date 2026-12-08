@@ -183,6 +183,21 @@ def test_a_negated_label_is_flagged_and_the_fact_left_as_stated() -> None:
   assert not any(r.negated for r in section.rows if r is not dividends)
 
 
+def test_a_negated_period_label_still_binds_its_balance() -> None:
+  """``negatedPeriodStartLabel`` and ``negatedPeriodEndLabel`` open and close
+  the column like their plain forms (the role name is camel-cased)."""
+  model = _roll_forward()
+  arcs = model.networks[0].arcs
+  arcs[0].preferred_label = "http://www.xbrl.org/2009/role/negatedPeriodStartLabel"
+  arcs[3].preferred_label = "http://www.xbrl.org/2009/role/negatedPeriodEndLabel"
+  section = _only(model)
+  assert [c.label for c in section.columns] == ["2024-01-01 to 2024-12-31"]
+  opening, closing = section.rows[0], section.rows[-1]
+  assert (opening.binding, opening.negated) == ("start", True)
+  assert (closing.binding, closing.negated) == ("end", True)
+  assert [r[1] for r in _amounts(section)] == [[100.0], [50.0], [20.0], [130.0]]
+
+
 def test_an_opening_balance_dated_on_the_first_day_is_still_the_opening() -> None:
   model = _roll_forward()
   model.periods[0] = Period(id="I-2023", period_type="instant", end=date(2024, 1, 1))

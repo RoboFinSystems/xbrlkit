@@ -25,7 +25,7 @@ import json
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -370,78 +370,120 @@ def _end_of(p: Period | None) -> date:
   return p.end if p is not None and p.end else date.min
 
 
-def _shown_value(value: Any, negated: bool) -> Any:
-  """A value as the line prints it: reversed under a negated label. The
+def _reversed(f: XbrlFact, negated: bool) -> bool:
+  """Whether a line under a negated label shows this fact reversed: a number
+  only, never a nil or a text value."""
+  return (
+    negated
+    and f.value_kind == "numeric"
+    and not f.is_nil
+    and f.numeric_value is not None
+  )
+
+
+def _shown_value(f: XbrlFact, negated: bool) -> float | None:
+  """A number as the line prints it: reversed under a negated label. The
   fact itself is as stated; only what is shown changes."""
-  if negated and isinstance(value, (int, float)) and value:
+  value = f.numeric_value
+  if value and _reversed(f, negated):
     return -value
   return value
 
 
-def _durations(periods: Iterable[Period | None]) -> list[Period]:
-  """The distinct durations among ``periods``, one per column key."""
+def _durations(
+  periods: Iterable[Period | None], wanted: set[str] | None = None
+) -> list[Period]:
+  """The distinct durations among ``periods``, one per column key; with
+  ``wanted``, only those a ``periods`` filter asks for."""
   out: dict[str, Period] = {}
   for p in periods:
-    if p is not None and p.period_type == "duration" and p.start and p.end:
-      out.setdefault(_period_key(p) or p.id, p)
+    if p is None or p.period_type != "duration" or not (p.start and p.end):
+      continue
+    key = _period_key(p) or p.id
+    if wanted and not _period_wanted(p, key, wanted):
+      continue
+    out.setdefault(key, p)
   return list(out.values())
 
 
-def _balance_days(durations: list[Period]) -> set[date]:
-  """Every date a balance opening or closing one of ``durations`` sits on."""
-  days: set[date] = set()
+def _bind(
+  facts: list[XbrlFact],
+  binding: Binding | None,
+  durations: list[Period],
+  idx: Index,
+) -> list[tuple[str, XbrlFact]]:
+  """The balances among a row's facts that open or close a duration column,
+  each under that column's key.
+
+  A row presented with a ``periodStart*`` label shows, in each duration
+  column, the balance dated the day before the period starts (or, failing
+  that, on its first day); a ``periodEnd*`` row the balance at its end. The
+  same rule the pivot (:mod:`xbrlkit.holon.pivot`) draws a table by."""
+  if binding is None or not durations:
+    return []
+  by_day: dict[date, list[XbrlFact]] = defaultdict(list)
+  for f in facts:
+    p = idx.periods.get(f.period_id)
+    if p is not None and p.period_type == "instant" and p.end is not None:
+      by_day[p.end].append(f)
+  out: list[tuple[str, XbrlFact]] = []
   for d in durations:
-    days.update(balance_dates(d.start, d.end, "start"))
-    days.update(balance_dates(d.start, d.end, "end"))
-  return days
+    key = _period_key(d)
+    if key is None:
+      continue
+    for day in balance_dates(d.start, d.end, binding):
+      if day in by_day:
+        out.extend((key, f) for f in by_day[day])
+        break
+  return out
+
+
+def _bound_in_section(
+  arcs: Iterable[Arc],
+  groups: Callable[[str], Iterable[list[XbrlFact]]],
+  durations: list[Period],
+  idx: Index,
+) -> set[int]:
+  """Every fact some row of the section binds into a duration column. A
+  roll-forward row leaves these out of its own dates: the opening row's
+  closing balance is shown by the closing row, and the reverse."""
+  bound: set[int] = set()
+  if not durations:
+    return bound
+  for arc in arcs:
+    binding = role_binding(arc.preferred_label)
+    if binding is None:
+      continue
+    for facts in groups(arc.to_qname):
+      bound.update(id(f) for _, f in _bind(facts, binding, durations, idx))
+  return bound
 
 
 def _placed(
   facts: list[XbrlFact],
   binding: Binding | None,
   durations: list[Period],
-  balance_days: set[date],
+  bound_in_section: set[int],
   idx: Index,
 ) -> tuple[list[tuple[str, XbrlFact]], bool]:
   """Each fact of a row with the column key it is shown under, and whether
   a balance was bound into a duration column.
 
-  A row presented with a ``periodStart*`` or ``periodEnd*`` label shows, in
-  each duration column, the balance that period opens or closes with — the
-  same rule the pivot (:mod:`xbrlkit.holon.pivot`) draws a table by — so the
-  opening and closing rows of a roll-forward line up with its flows instead
-  of both repeating the balances under their own dates. A balance on no
-  date a column opens or closes keeps its own date; any other row, or a
-  section with no durations, files each fact under its own period."""
-  out: list[tuple[str, XbrlFact]] = []
-  if binding is None or not durations:
-    for f in facts:
-      key = _period_key(idx.periods.get(f.period_id))
-      if key is not None:
-        out.append((key, f))
-    return out, False
-  by_day: dict[date, list[XbrlFact]] = defaultdict(list)
+  The opening and closing rows of a roll-forward line up with its flows
+  (:func:`_bind`). A balance on such a row that no row of the section binds
+  keeps its own date, so nothing is dropped and no row is left blank; one
+  another row binds is shown there. Any other row files each fact under its
+  own period."""
+  bound = _bind(facts, binding, durations, idx)
+  here = {id(f) for _, f in bound}
+  out = list(bound)
   for f in facts:
-    p = idx.periods.get(f.period_id)
-    key = _period_key(p)
-    if key is None or p is None:
+    if id(f) in here or (binding is not None and id(f) in bound_in_section):
       continue
-    if p.period_type == "instant" and p.end is not None:
-      by_day[p.end].append(f)
-    else:
+    key = _period_key(idx.periods.get(f.period_id))
+    if key is not None:
       out.append((key, f))
-  bound = False
-  for d in durations:
-    key = _period_key(d)
-    for day in balance_dates(d.start, d.end, binding):
-      if key is not None and day in by_day:
-        out.extend((key, f) for f in by_day[day])
-        bound = True
-        break
-  for day, day_facts in by_day.items():
-    if day not in balance_days:
-      out.extend((day.isoformat(), f) for f in day_facts)
-  return out, bound
+  return out, bool(bound)
 
 
 def _fact_view(f: XbrlFact, lf: LoadedFiling, idx: Index) -> dict[str, Any]:
@@ -1585,14 +1627,29 @@ def statement(
   truncated = False
   walked = 0
   page_trail: tuple[str, ...] = ()
-  # The network's durations: the columns an opening or closing balance is
-  # shown in.
-  durations = _durations(
-    idx.periods.get(f.period_id)
-    for q in {*children, *parents}
-    for f in _consolidated(idx.by_concept.get(q, []))
+  wanted = {w.strip() for w in periods if w and w.strip()} if periods else None
+
+  def row_facts(qname: str) -> list[XbrlFact]:
+    return _dedup(_consolidated(idx.by_concept.get(qname, [])))
+
+  # The durations an opening or closing balance is shown in (those asked for,
+  # under ``periods``), and the balances some row binds into them. The pure
+  # profile reads each fact under its own date and its own sign.
+  durations = (
+    []
+    if pure
+    else _durations(
+      (
+        idx.periods.get(f.period_id)
+        for q in {*children, *parents}
+        for f in _consolidated(idx.by_concept.get(q, []))
+      ),
+      wanted,
+    )
   )
-  balance_days = _balance_days(durations)
+  bound_in_section = _bound_in_section(
+    network.arcs, lambda q: [row_facts(q)], durations, idx
+  )
 
   def row_at(qname: str, depth: int, label_role: str | None) -> dict[str, Any]:
     concept = model.concepts.get(qname)
@@ -1604,24 +1661,21 @@ def statement(
     if concept is not None and concept.is_abstract:
       row["abstract"] = True
     else:
-      negated = role_negated(label_role)
-      if negated:
-        row["negated"] = True
+      negated = not pure and role_negated(label_role)
+      binding = None if pure else role_binding(label_role)
       cells: dict[str, dict[str | None, Any]] = {}
       placed, bound = _placed(
-        _dedup(_consolidated(idx.by_concept.get(qname, []))),
-        role_binding(label_role),
-        durations,
-        balance_days,
-        idx,
+        row_facts(qname), binding, durations, bound_in_section, idx
       )
+      if any(_reversed(f, negated) for _, f in placed):
+        row["negated"] = True
       if bound:
-        row["balance"] = role_binding(label_role)
+        row["balance"] = binding
       for key, f in placed:
         if f.is_nil:
           _set_cell(cells, key, f, None)
         elif f.value_kind == "numeric":
-          _set_cell(cells, key, f, _shown_value(f.numeric_value, negated))
+          _set_cell(cells, key, f, _shown_value(f, negated))
         else:
           text = _strip_html(f.value_str or "")
           _set_cell(
@@ -1658,9 +1712,6 @@ def statement(
     raise ToolError(f"offset {offset} is past the end of this network ({walked} rows)")
 
   period_by_key = {_period_key(p): p for p in model.periods}
-  wanted = None
-  if periods:
-    wanted = {w.strip() for w in periods if w and w.strip()}
   keys = list(used_periods)
   if wanted:
     keys = [k for k in keys if _period_wanted(period_by_key.get(k), k, wanted)]
@@ -1704,7 +1755,10 @@ def statement(
       "the preferred label on the arc; a row marked `negated` shows its values "
       "with the sign reversed, as the statement prints them (the facts are as "
       "stated); a row marked `balance` (`start` or `end`) shows, in each "
-      "duration column, the balance that period opens or closes with; a "
+      "duration column, the balance that period opens or closes with, and a "
+      "balance that opens or closes none keeps its own date; with `periods`, "
+      "balances go only into the durations asked for, so a balance date asked "
+      "for on its own shows its balances under that date; a "
       "truncated network continues from `next_offset` passed as `offset`"
     ),
   }
@@ -2123,22 +2177,41 @@ def information_block(
   walked = 0
   row_chars = 0
   page_trail: tuple[str, ...] = ()
-  # The section's durations: the columns an opening or closing balance is
-  # shown in.
-  durations = _durations(
-    idx.periods.get(f.period_id)
-    for f in (
-      *(f for facts in consolidated.values() for f in facts),
-      *(f for pairs in dimensional.values() for _, f in pairs),
+  wanted = {w.strip() for w in periods if w and w.strip()} if periods else None
+
+  def fact_groups(qname: str) -> list[list[XbrlFact]]:
+    """A concept's consolidated facts, then its facts for each member."""
+    by_member: dict[str, list[XbrlFact]] = defaultdict(list)
+    for mkey, f in dimensional.get(qname, []):
+      by_member[mkey].append(f)
+    return [consolidated.get(qname, []), *by_member.values()]
+
+  # The durations an opening or closing balance is shown in (those asked for,
+  # under ``periods``), and the balances some row binds into them. The pure
+  # profile reads each fact under its own date and its own sign.
+  durations = (
+    []
+    if pure
+    else _durations(
+      (
+        idx.periods.get(f.period_id)
+        for f in (
+          *(f for facts in consolidated.values() for f in facts),
+          *(f for pairs in dimensional.values() for _, f in pairs),
+        )
+      ),
+      wanted,
     )
   )
-  balance_days = _balance_days(durations)
+  bound_in_section = _bound_in_section(
+    (arc for n in st.presentation for arc in n.arcs), fact_groups, durations, idx
+  )
 
   def cell(f: XbrlFact, negated: bool = False) -> Any:
     if f.is_nil:
       return None
     if f.value_kind == "numeric":
-      return _shown_value(f.numeric_value, negated)
+      return _shown_value(f, negated)
     text = _strip_html(f.value_str or "")
     return text if len(text) <= TEXT_PREVIEW else f"[text {len(text)} chars]"
 
@@ -2180,15 +2253,15 @@ def information_block(
     if structural:
       row["abstract"] = True
     else:
-      negated = role_negated(label_role)
-      if negated:
-        row["negated"] = True
-      binding = role_binding(label_role)
+      negated = not pure and role_negated(label_role)
+      binding = None if pure else role_binding(label_role)
+      reversed_any = False
       value_cells: dict[str, dict[str | None, Any]] = {}
       placed, bound = _placed(
-        consolidated.get(qname, []), binding, durations, balance_days, idx
+        consolidated.get(qname, []), binding, durations, bound_in_section, idx
       )
       for key, f in placed:
+        reversed_any = reversed_any or _reversed(f, negated)
         _set_cell(value_cells, key, f, cell(f, negated))
         used_periods[key] += 1
       values = _cells_view(value_cells, idx)
@@ -2207,14 +2280,17 @@ def information_block(
             by_member[mkey].append(f)
         for mkey, member_facts in by_member.items():
           placed, member_bound = _placed(
-            member_facts, binding, durations, balance_days, idx
+            member_facts, binding, durations, bound_in_section, idx
           )
           bound = bound or member_bound
           for key, f in placed:
+            reversed_any = reversed_any or _reversed(f, negated)
             _set_cell(member_cells.setdefault(mkey, {}), key, f, cell(f, negated))
             used_periods[key] += 1
         if len(keys_here) > len(shown):
           row["members_omitted"] = len(keys_here) - len(shown)
+      if reversed_any:
+        row["negated"] = True
       if bound:
         row["balance"] = binding
       if values:
@@ -2229,7 +2305,6 @@ def information_block(
     raise ToolError(f"offset {offset} is past the end of this block ({walked} rows)")
 
   period_by_key = {_period_key(p): p for p in model.periods}
-  wanted = {w.strip() for w in periods if w and w.strip()} if periods else None
   keys = list(used_periods)
   if wanted:
     keys = [k for k in keys if _period_wanted(period_by_key.get(k), k, wanted)]
@@ -2483,7 +2558,10 @@ def information_block(
     "label and shows its values and breakdowns with the sign reversed, as the "
     "report prints them (the facts, and the footing, are as stated); a row "
     "marked `balance` (`start` or `end`) shows, in each duration column, the "
-    "balance that period opens or closes with; "
+    "balance that period opens or closes with, and a balance that opens or "
+    "closes none keeps its own date; with `periods`, balances go only into "
+    "the durations asked for, so a balance date asked for on its own shows "
+    "its balances under that date; "
     "`members_omitted` and `periods_omitted` on a row count the breakdowns "
     "and columns dropped from it, and a row is never left blank by either cut; "
     "`calculation` lists each total's children with weights, how many of the "
