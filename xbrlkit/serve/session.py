@@ -623,7 +623,7 @@ class FilingSession:
         raise SourceError(
           f"{path.name} is "
           f"{JSON_KIND_NAMES.get(kind, 'not a JSON file xbrlkit recognises')}"
-          "; this server reads a saved parse, a Tavi compiled model, a holon, "
+          "; this server reads a saved parse, Tavi JSON, a holon, "
           "a ClawDog report, and XBRL packages."
         )
     except (ClawDogError, TaviError, HolonError, ValueError) as exc:
@@ -1766,7 +1766,7 @@ def _locate(text: str, content: str, words: int = 12, slack: int = 40) -> int | 
 # What each JSON xbrlkit recognises is called, for the one it cannot yet read.
 JSON_KIND_NAMES = {
   "holon": "a holon (JSON-LD)",
-  "tavi": "a Tavi compiled model",
+  "tavi": "Tavi JSON",
   "clawdog": "a ClawDog report",
   "oim": "an xBRL-JSON (OIM) report",
   "model": "a saved parse",

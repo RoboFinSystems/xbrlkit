@@ -161,7 +161,7 @@ xbrlkit build --cik 320193 --accno 0000320193-23-000106 --format all
 | Format | What it is | Reads back |
 | --- | --- | --- |
 | `holon` (default) | The whole report as one RDF / JSON-LD file, lossless | yes |
-| `tavi` | A compiled model, with a sidecar listing what it could not carry | yes |
+| `tavi` | Tavi JSON, XBRL International's Project Tavi format, with a sidecar listing what it could not carry | yes |
 | `clawdog` | Authored-report JSON-LD, with the same kind of sidecar | yes |
 | `oim` | xBRL-JSON, the standard's own JSON | no |
 | `lpg` | A property graph as a LadybugDB database you can query (the `lpg` extra) | no |
