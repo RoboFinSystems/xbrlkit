@@ -454,6 +454,7 @@ def _concept(
     item_type_namespace=item_type_namespace,
     base_xsd_type=base_type,
     nillable=bool(obj.get("nillable", False)),
+    is_undeclared=_report_property(obj, "rs:undeclared", namespaces) is True,
     # A text fact is settled by the emitter's own signal — the language
     # dimension it writes for text facts and nothing else, applied in
     # `_mark_text_facts`. A text block is one whatever its facts carry.

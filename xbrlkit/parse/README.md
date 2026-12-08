@@ -99,6 +99,48 @@ listed in `parse_report.unverified_contexts`, each context with a reason:
 | `no_numeric_facts` | There is nothing to sum |
 | `group_not_tied` | Its own concepts tie, but it is linked by shared concepts to a context that fails |
 
+**A filing whose own dates are wrong cannot be caught from that filing alone.**
+The check above compares a context with the `FourD` total in the same filing.
+RAILTEL's standalone filing for the quarter ended 30 Sep 2025 declares a
+half-year `OneD`, and its reporting-period date facts agree with it, yet the
+figures are the quarter's. Nothing inside that filing contradicts its dates, so
+the parse keeps them; only the company's second filing for the quarter shows the
+mismatch. Compare the two filings before relying on such a period.
+
+### Members the taxonomy never declares
+
+Some filings name explicit members their taxonomy has no concept for:
+BAJAJHIND's segment contexts use `in-bse-fin:FourReportableSegmentRevenue02Member`
+and the 2020 taxonomy declares only `ReportableSegments1Member` to `7Member` on
+that axis. Arelle resolves no concept for such a member. The facts are not
+dropped and keep their value: the fact's qualifier carries the member as filed
+(Arelle's `memberQname`, read from the instance), and the model registers a
+minimal `Concept` for it with only the qname, namespace and name from the filing,
+marked `is_undeclared`, and every other field at its default. It has no label,
+type or period type because the taxonomy gives none. The mark travels through
+the holon (`rs:undeclared`) and Tavi (the `rs:undeclared` concept property),
+and an information block takes such a member on an axis its cube or its
+presentation holds, since no domain or presentation can list it.
+
+In the NSE results filings checked so far (GALLISPAT, BALLARPUR, BAJAJHIND,
+RELIGARE, ZEELEARN), the member name's leading word matches the column of the
+results form (`One…` the current quarter, `Four…` the year to date: the
+half-year in Q2, nine months in Q3), and within a filing the two-digit suffix
+lines the segments up across columns. The name must not be used to assign a
+fact's period: HSIL's December 2021 filing carries `Four…` nine-month values
+under a quarter-dated context (the same family as #122); the context's period
+decides.
+
+`parse_report.undeclared_member_facts` counts the facts placed under such a
+member and `parse_report.undeclared_members` counts them by axis (each entry has
+the axis, the fact count, a sample of up to five members and `member_count`,
+the number of distinct members). A fact with undeclared
+members on two axes is counted once in the total and once under each axis. The
+load warning and `describe_filing` carry the same counts. In `fact_grid` such a
+member reads as a bare qname with no label. The minimal concept also appears in
+`concepts_in_dts` and in `resolve_element` results, with no label, no type and
+no facts of its own.
+
 ## The Arelle cache
 
 Arelle resolves a filing's DTS by fetching every schema and linkbase it

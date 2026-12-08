@@ -197,6 +197,11 @@ class Concept(BaseModel):
   # derivation chain against the DTS, so it is captured at parse time rather
   # than inferred downstream.
   is_text_fact: bool = False
+  # A member the filing names and no taxonomy it loaded declares: the parse
+  # registers a minimal concept for it (qname, namespace, name) and marks it
+  # here, so an information block can take it on an axis the block holds. The
+  # holon and Tavi carry the mark. Never set on a concept the taxonomy gives.
+  is_undeclared: bool = False
   pref_label: str | None = None
   labels: list[Label] = Field(default_factory=list)
   references: list[Reference] = Field(default_factory=list)
@@ -479,6 +484,25 @@ class UnverifiedContext(BaseModel):
   concepts: list[str] = Field(default_factory=list)
 
 
+class UndeclaredMembers(BaseModel):
+  """Facts placed under an explicit member the taxonomy never declares, on one axis.
+
+  The filing names the member (``in-bse-fin:FourReportableSegmentRevenue02Member``)
+  and the taxonomy has no concept for it, so the model keeps the qname as filed
+  on the fact's qualifier and registers a minimal concept for it: qname,
+  namespace and name, marked ``is_undeclared``, every other field at its
+  default, so no label. A fact with such a member on two axes is counted under
+  both.
+  """
+
+  axis: str
+  facts: int = 0
+  # A sample of the members, in instance order.
+  members: list[str] = Field(default_factory=list)
+  # How many distinct members the axis has, the sample capped or not.
+  member_count: int = 0
+
+
 class ParseReport(BaseModel):
   """What the parse could not place as the instance wrote it.
 
@@ -490,6 +514,10 @@ class ParseReport(BaseModel):
   recovered_contexts: list[RecoveredContext] = Field(default_factory=list)
   corrected_contexts: list[CorrectedContext] = Field(default_factory=list)
   unverified_contexts: list[UnverifiedContext] = Field(default_factory=list)
+  # The facts (each counted once) with an explicit member the taxonomy never
+  # declares, and the same facts by axis. The facts are in the model.
+  undeclared_member_facts: int = 0
+  undeclared_members: list[UndeclaredMembers] = Field(default_factory=list)
 
   @property
   def dropped_facts(self) -> int:

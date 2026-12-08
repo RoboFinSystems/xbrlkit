@@ -111,6 +111,8 @@ CANONICAL_CONTEXT: dict = {
   # The period the report covers, beside the date it was filed.
   "periodEndDate": {"@id": f"{RS_VOCAB}periodEndDate", "@type": "xsd:date"},
   "nillable": {"@id": f"{RS_VOCAB}nillable", "@type": "xsd:boolean"},
+  # A member the filing names and no taxonomy it loaded declares.
+  "undeclared": {"@id": f"{RS_VOCAB}undeclared", "@type": "xsd:boolean"},
   "substitutionGroup": {"@id": f"{RS_VOCAB}substitutionGroup", "@type": "@id"},
   "source": {"@id": f"{RS_VOCAB}source"},
   # Relationships. Structural taxonomy arcs (presentation / calculation /

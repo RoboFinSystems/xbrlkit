@@ -522,6 +522,7 @@ def _concepts(
         else None
       ),
       nillable=_bool(node.get("nillable")),
+      is_undeclared=_bool(node.get("undeclared")),
       base_xsd_type=_text(node.get("baseType")),
       pref_label=pref_label,
       labels=_concept_labels(node, pref_label),
