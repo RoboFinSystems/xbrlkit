@@ -58,6 +58,12 @@ icebug = [
 xlsx = [
     "openpyxl>=3.1",
 ]
+# The box around a value on a PDF page (`xbrlkit.locate`), and the page drawn
+# with its boxes.
+pdf = [
+    "pypdfium2>=4.30",
+    "pillow>=10",
+]
 # The local MCP server over loaded filings (`xbrlkit serve`).
 mcp = [
     "mcp>=2.1",

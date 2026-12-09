@@ -464,7 +464,7 @@ def test_a_figure_stated_twice_differently_is_reported() -> None:
       "breakdown": {UNIT_AXIS: "tx:Primary"},
       "was": 120_000,
       "now": 121_000,
-      "was_source": "acfr.pdf#page=3&label=Net position",
+      "was_source": "acfr.pdf#page=3&label=Net%20position",
     }
   ]
 

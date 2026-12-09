@@ -15,6 +15,7 @@ from typing import Any
 from ..author import ConceptRow, EntityRow, LineRow, SectionRow, SumRow
 from ..check import check_report as _check_report
 from ..draft import DraftError, DraftHeader, ReportDraft, RoleSection, Table
+from ..locate import LocateError, locate
 from ..namespaces import ENTITY_SCHEME
 from .session import FilingSession, LoadedFiling, SourceError
 from .tools import ToolError
@@ -250,12 +251,26 @@ def add_facts(
   table: Table,
   report: str | None = None,
   concepts: list[ConceptRow] | None = None,
+  pdf: str | None = None,
 ) -> dict[str, Any]:
   draft = _draft(session, report)
+  located = None
+  if pdf is not None:
+    if table.page is None:
+      raise ToolError("Give the table's `page` to find its values in the PDF.")
+    path = Path(pdf).expanduser()
+    if not path.is_file():
+      raise ToolError(f"No PDF at {pdf}.")
+    try:
+      located = locate(
+        path, table.page, [(row.label, list(row.values)) for row in table.rows]
+      )
+    except LocateError as exc:
+      raise ToolError(str(exc)) from exc
   try:
     if concepts:
       draft.declare(concepts)
-    receipt = draft.add_table(table)
+    receipt = draft.add_table(table, located.boxes if located else None)
   except DraftError as exc:
     return {
       "report": draft.header.report_id,
@@ -264,6 +279,24 @@ def add_facts(
       "refused_count": len(exc.problems),
       "note": "Nothing in this table was added. Correct it and send it again.",
     }
+  if located is not None:
+    receipt["boxed"] = len(located.boxes)
+    if located.unplaced:
+      receipt["not_boxed"] = [
+        {
+          "row": table.rows[r - 1].label or table.rows[r - 1].concept or r,
+          "column": c,
+          "value": table.rows[r - 1].values[c - 1],
+          "why": why,
+        }
+        for (r, c), why in sorted(located.unplaced.items())
+      ][:MAX_PROBLEMS]
+      receipt["not_boxed_count"] = len(located.unplaced)
+      receipt["not_boxed_note"] = (
+        "These values were added without a box. One not printed on the page "
+        "is usually a misread value or the wrong page: check it against the "
+        "page and send the row again."
+      )
   return {**receipt, **_settle(session, draft, out_dir)}
 
 
@@ -289,12 +322,14 @@ def check_report(
   dimensional: bool = True,
   sum_members: bool = False,
   require_source: bool = False,
+  require_box: bool = False,
 ) -> dict[str, Any]:
   verdict = _check_report(
     lf.model,
     dimensional=dimensional,
     sum_members=sum_members,
     require_source=require_source,
+    require_box=require_box,
   ).to_dict()
   problems = verdict.pop("problems")
   out: dict[str, Any] = {

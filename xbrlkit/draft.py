@@ -20,6 +20,7 @@ import json
 import math
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -40,6 +41,7 @@ from .author import (
   sum_role,
 )
 from .check import CheckResult, check_report
+from .locate import Box, fragment
 from .information_block import (
   DIM_ALL,
   DIM_DOMAIN_MEMBER,
@@ -114,6 +116,9 @@ class Table(BaseModel):
   decimals: int | None = None
   scale: float = 1
   source: str | None = None
+  # The page of the source document the table is printed on, from 1: the
+  # document's own page count, not the number printed on the page.
+  page: int | None = Field(default=None, ge=1)
   dims: dict[str, str] = Field(default_factory=dict)
   typed_dims: dict[str, str] = Field(default_factory=dict)
   columns: list[Column]
@@ -256,11 +261,17 @@ class ReportDraft:
     self.roles.append(resolved)
     return block
 
-  def add_table(self, table: Table) -> dict[str, Any]:
+  def add_table(
+    self, table: Table, boxes: dict[tuple[int, int], Box] | None = None
+  ) -> dict[str, Any]:
     """Every cell of ``table`` as a fact, or none of them: a table with a
     cell that cannot be placed changes nothing. A cell at a coordinate the
-    draft already holds replaces it, which is how a misread value is fixed."""
-    rows, blank, problems = self._cells(table)
+    draft already holds replaces it, which is how a misread value is fixed.
+
+    ``boxes`` are where the cells were found on the table's page, by row and
+    column from 1 (``xbrlkit.locate``); each becomes part of its fact's
+    source."""
+    rows, blank, problems = self._cells(table, boxes or {})
     concepts = self._concept_map(rows)
     for position, row in enumerate(rows):
       _fact(self._rows([]), position, row, concepts, {}, {}, problems)
@@ -420,7 +431,9 @@ class ReportDraft:
           concepts[qname] = self.known[qname]
     return concepts
 
-  def _cells(self, table: Table) -> tuple[list[FactRow], int, list[str]]:
+  def _cells(
+    self, table: Table, boxes: dict[tuple[int, int], Box]
+  ) -> tuple[list[FactRow], int, list[str]]:
     problems: list[str] = []
     rows: list[FactRow] = []
     blank = 0
@@ -463,8 +476,17 @@ class ReportDraft:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
           scaled, numeric = value * table.scale, True
         source = table.source
-        if source and row.label:
-          source = f"{source}{'&' if '#' in source else '#'}label={row.label}"
+        if source:
+          # A box says where the value is; without one the row's printed
+          # label is the nearest thing to a place.
+          box = boxes.get((r, c))
+          parts = []
+          if table.page is not None:
+            parts.append(fragment(table.page, box))
+          if row.label and box is None:
+            parts.append(f"label={quote(row.label, safe='')}")
+          for part in parts:
+            source = f"{source}{'&' if '#' in source else '#'}{part}"
         rows.append(
           FactRow(
             concept=concept,
