@@ -17,6 +17,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from .locate import parse_fragment
 from .model import XbrlFact, XbrlModel
 
 UNKNOWN_REPORT_ID = "unknown"
@@ -101,12 +102,14 @@ def check_report(
   *,
   expected_facts: int | None = None,
   require_source: bool = False,
+  require_box: bool = False,
   dimensional: bool = False,
   sum_members: bool | Collection[str] = False,
 ) -> CheckResult:
   """Check ``model``. ``expected_facts`` is how many facts the sender says it
   sent, so one a reader dropped is caught; ``require_source`` fails any fact
-  that does not say where it came from.
+  that does not say where it came from, and ``require_box`` any numeric fact
+  whose source does not name a page and a box on it.
 
   By default only the consolidated values are footed, because a filing's
   breakdowns often carry a total whose terms sit elsewhere. ``dimensional``
@@ -167,6 +170,12 @@ def check_report(
       problems.append(
         _fact_problem("no_source", "does not say where it came from", fact)
       )
+    if require_box and concept is not None and concept.is_numeric and not fact.is_nil:
+      source = fact.provenance.source if fact.provenance else None
+      if not source or None in parse_fragment(source):
+        problems.append(
+          _fact_problem("no_box", "has no page and box in its source", fact)
+        )
 
   best = _agree(sound, problems)
   _foot(model, best, result, dimensional)

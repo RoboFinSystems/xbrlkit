@@ -1166,10 +1166,22 @@ def build_server(
     report: Annotated[
       str | None, Field(description="The draft's report_id; omit with one draft.")
     ] = None,
+    pdf: Annotated[
+      str | None,
+      Field(
+        description=(
+          "Path of the PDF the table was read from, on this machine. With the "
+          "table's `page`, each value is found in the page's text and its "
+          "fact's source names the box around it; a value that is not on the "
+          "page, or cannot be told from another copy of it, comes back in "
+          "`not_boxed`."
+        )
+      ),
+    ] = None,
   ) -> str:
     return run(
       lambda: drafts.add_facts(
-        session, export_dir, table=table, report=report, concepts=concepts
+        session, export_dir, table=table, report=report, concepts=concepts, pdf=pdf
       )
     )
 
@@ -1217,6 +1229,10 @@ def build_server(
     require_source: Annotated[
       bool, Field(description="Fail a fact with no source.")
     ] = False,
+    require_box: Annotated[
+      bool,
+      Field(description="Fail a numeric fact whose source has no page and box."),
+    ] = False,
   ) -> str:
     return run(
       lambda: drafts.check_report(
@@ -1224,6 +1240,7 @@ def build_server(
         dimensional=dimensional,
         sum_members=sum_members,
         require_source=require_source,
+        require_box=require_box,
       )
     )
 
