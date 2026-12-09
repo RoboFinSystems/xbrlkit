@@ -20,6 +20,7 @@ import json
 import math
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -476,11 +477,14 @@ class ReportDraft:
           scaled, numeric = value * table.scale, True
         source = table.source
         if source:
+          # A box says where the value is; without one the row's printed
+          # label is the nearest thing to a place.
+          box = boxes.get((r, c))
           parts = []
           if table.page is not None:
-            parts.append(fragment(table.page, boxes.get((r, c))))
-          if row.label:
-            parts.append(f"label={row.label}")
+            parts.append(fragment(table.page, box))
+          if row.label and box is None:
+            parts.append(f"label={quote(row.label, safe='')}")
           for part in parts:
             source = f"{source}{'&' if '#' in source else '#'}{part}"
         rows.append(

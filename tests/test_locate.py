@@ -157,7 +157,7 @@ def test_the_box_travels_in_the_source_and_the_check_can_require_it(pdf: Path) -
     columns=[Column()],
     rows=[
       Row(concept="co:Revenue", label="Revenue", values=[1200]),
-      Row(concept="co:Other", label="Sundry", values=[25]),
+      Row(concept="co:Other", label="Sundry items", values=[25]),
     ],
   )
   draft = ReportDraft(
@@ -188,8 +188,10 @@ def test_the_box_travels_in_the_source_and_the_check_can_require_it(pdf: Path) -
   sources = {f.concept_qname: f.provenance.source for f in model.facts if f.provenance}
   page, box = parse_fragment(sources["co:Revenue"])
   assert page == 1 and box == found.boxes[(1, 1)]
-  assert sources["co:Revenue"].endswith("&label=Revenue")
-  assert sources["co:Other"] == "statement.pdf#page=1&label=Sundry"
+  # A boxed fact's source is the place alone; one with no box keeps its row's
+  # label, written so the link stays a link.
+  assert sources["co:Revenue"] == "statement.pdf#" + fragment(1, box)
+  assert sources["co:Other"] == "statement.pdf#page=1&label=Sundry%20items"
   verdict = check_report(model, require_box=True)
   assert [p.code for p in verdict.problems] == ["no_box"]
   assert check_report(model, require_source=True).ok

@@ -298,7 +298,7 @@ result.ok, result.to_dict()["problems"]  # (True, [])
 - **What the builder does**: mints the periods, units, fact ids and the presentation and calculation networks, so nobody writes a holon or a Tavi by hand
 - **What the check covers**: every fact resolves, duplicate facts agree, every calculation foots, the balance sheet balances
 - **When a row is wrong**: `AuthoringError` names every row at fault
-- **A fact's `source`**: the document's name or URL, then `key=value` pairs saying where the value was read (`page=3` for a PDF, `sheet=BS&cell=B10` for a workbook, `label=` for the line's own wording)
+- **A fact's `source`**: the document's name or URL, then `key=value` pairs saying where the value was read (`page=3` for a PDF, with `box=x0,y0,x1,y1` around the value as fractions of the page from its top-left when `add_facts` was given the PDF; `sheet=BS&cell=B10` for a workbook; `label=` for the line's own wording where there is no box)
 
 The model that comes back is the same one a filing parses into, so it
 serializes, serves and renders like one.
