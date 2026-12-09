@@ -29,6 +29,7 @@ if TYPE_CHECKING:
   from xbrlkit.parse.arelle_load import (
     DtsResolutionError,
     LoadState,
+    PackageRewriteError,
     close,
     configure_webcache,
     load_model,
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 # imports periods) and pulled Arelle into every caller that wanted a period id.
 _LAZY: dict[str, str] = {
   "DtsResolutionError": "xbrlkit.parse.arelle_load",
+  "PackageRewriteError": "xbrlkit.parse.arelle_load",
   "LoadState": "xbrlkit.parse.arelle_load",
   "close": "xbrlkit.parse.arelle_load",
   "configure_webcache": "xbrlkit.parse.arelle_load",
@@ -68,6 +70,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
   "DtsResolutionError",
+  "PackageRewriteError",
   "LoadState",
   "TaxonomyError",
   "close",

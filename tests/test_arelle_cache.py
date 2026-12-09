@@ -8,6 +8,7 @@ import io
 import os
 import tarfile
 import urllib.error
+import zipfile
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
@@ -449,6 +450,154 @@ class TestPackagesAreRegisteredPerLoad:
     assert _defined_facts(first, cache, [first_manifest]) == ["Revenue"]
     assert _defined_facts(second, cache, [second_manifest]) == ["Assets"]
     assert _defined_facts(first, cache, [first_manifest]) == ["Revenue"]
+
+
+DEMO_FOLDER = "http://demo.example/tax/2026/01/01/core/"
+DEMO_URL = DEMO_FOLDER + "demo.xsd"
+
+DEMO_SCHEMA = """<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:xbrli="http://www.xbrl.org/2003/instance"
+           targetNamespace="http://demo.example/xbrl/demo" elementFormDefault="qualified">
+  <xs:import namespace="http://www.xbrl.org/2003/instance"
+             schemaLocation="http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd"/>
+  <xs:element name="Revenue" id="demo_Revenue" type="xbrli:monetaryItemType"
+              substitutionGroup="xbrli:item" xbrli:periodType="duration" nillable="true"/>
+  <xs:element name="Assets" id="demo_Assets" type="xbrli:monetaryItemType"
+              substitutionGroup="xbrli:item" xbrli:periodType="instant" nillable="true"/>
+  <xs:element name="Liabilities" id="demo_Liabilities" type="xbrli:monetaryItemType"
+              substitutionGroup="xbrli:item" xbrli:periodType="instant" nillable="true"/>
+</xs:schema>
+"""
+
+
+def _demo_instance(path: Path) -> Path:
+  """An instance whose one ``schemaRef`` is :data:`DEMO_URL`, with six facts."""
+  contexts = "".join(
+    f'<xbrli:context id="{cid}"><xbrli:entity><xbrli:identifier '
+    f'scheme="http://demo.example/entity">DEMO</xbrli:identifier></xbrli:entity>'
+    f"<xbrli:period>{period}</xbrli:period></xbrli:context>"
+    for cid, period in (
+      (
+        "d1",
+        "<xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate>",
+      ),
+      (
+        "d2",
+        "<xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate>",
+      ),
+      ("i1", "<xbrli:instant>2025-12-31</xbrli:instant>"),
+      ("i2", "<xbrli:instant>2026-12-31</xbrli:instant>"),
+    )
+  )
+  facts = "".join(
+    f'<demo:{name} contextRef="{cid}" unitRef="u" decimals="0">{value}</demo:{name}>'
+    for name, cid, value in (
+      ("Revenue", "d1", 10),
+      ("Revenue", "d2", 11),
+      ("Assets", "i1", 20),
+      ("Assets", "i2", 21),
+      ("Liabilities", "i1", 30),
+      ("Liabilities", "i2", 31),
+    )
+  )
+  path.write_text(
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+    'xmlns:link="http://www.xbrl.org/2003/linkbase" '
+    'xmlns:xlink="http://www.w3.org/1999/xlink" '
+    'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" '
+    'xmlns:demo="http://demo.example/xbrl/demo">'
+    f'<link:schemaRef xlink:type="simple" xlink:href="{DEMO_URL}"/>'
+    f'{contexts}<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+    f"{facts}</xbrli:xbrl>"
+  )
+  return path
+
+
+def _demo_package(
+  root: Path, *, start: str, prefix: str, schema_at: str, zipped: bool
+) -> Path:
+  """A taxonomy package named ``pkg`` whose catalog rewrites ``start`` to
+  ``prefix`` and whose schema sits at ``schema_at`` inside it. Returns what
+  to register: the zip, or the manifest of the folder."""
+  package = root / "pkg"
+  (package / "META-INF").mkdir(parents=True)
+  (package / "META-INF" / "taxonomyPackage.xml").write_text(
+    "<tp:taxonomyPackage xml:lang='en' "
+    "xmlns:tp='http://xbrl.org/2016/taxonomy-package'>"
+    "<tp:identifier>http://demo.example/pkg</tp:identifier>"
+    "<tp:name>pkg</tp:name><tp:description>pkg</tp:description>"
+    "<tp:version>1</tp:version></tp:taxonomyPackage>"
+  )
+  (package / "META-INF" / "catalog.xml").write_text(
+    "<catalog xmlns='urn:oasis:names:tc:entity:xmlns:xml:catalog'>"
+    f"<rewriteURI uriStartString='{start}' rewritePrefix='{prefix}'/>"
+    "</catalog>"
+  )
+  schema = package / schema_at
+  schema.parent.mkdir(parents=True, exist_ok=True)
+  schema.write_text(DEMO_SCHEMA)
+  if not zipped:
+    return package / "META-INF" / "taxonomyPackage.xml"
+  archive = root / "pkg.zip"
+  with zipfile.ZipFile(archive, "w") as zf:
+    for file in sorted(package.rglob("*")):
+      if file.is_file():
+        zf.write(file, file.relative_to(root).as_posix())
+  return archive
+
+
+@pytest.mark.parametrize("zipped", [True, False], ids=["zip", "folder"])
+class TestPackageCatalogRewrite:
+  """A package catalog rewrites the ``schemaRef`` URL to a path inside the
+  package. When that path is not there Arelle loads the instance with no
+  taxonomy and every fact undefined; the load has to say so."""
+
+  def test_a_rewrite_to_the_schema_loads(self, tmp_path: Path, zipped: bool) -> None:
+    instance = _demo_instance(tmp_path / "instance.xml")
+    package = _demo_package(
+      tmp_path,
+      start=DEMO_FOLDER,
+      prefix="../core/",
+      schema_at="core/demo.xsd",
+      zipped=zipped,
+    )
+    assert len(_defined_facts(instance, tmp_path / "cache", [package])) == 6
+
+  def test_a_rewrite_to_a_missing_path_is_refused(
+    self, tmp_path: Path, zipped: bool
+  ) -> None:
+    """The prefix is shorter than the schema's folder, so the rest of the URL
+    is appended to ``../core/`` and lands where nothing is."""
+    instance = _demo_instance(tmp_path / "instance.xml")
+    package = _demo_package(
+      tmp_path,
+      start="http://demo.example/tax/",
+      prefix="../core/",
+      schema_at="core/demo.xsd",
+      zipped=zipped,
+    )
+    with pytest.raises(DtsResolutionError) as excinfo:
+      load_model(instance, tmp_path / "cache", offline=True, packages=[package])
+
+    message = str(excinfo.value).replace("\\", "/")
+    assert DEMO_URL in message
+    assert "core/2026/01/01/core/demo.xsd" in message
+    assert excinfo.value.unresolved == [DEMO_URL]
+
+  def test_a_short_prefix_whose_path_exists_loads(
+    self, tmp_path: Path, zipped: bool
+  ) -> None:
+    instance = _demo_instance(tmp_path / "instance.xml")
+    package = _demo_package(
+      tmp_path,
+      start="http://demo.example/tax/",
+      prefix="../core/",
+      schema_at="core/2026/01/01/core/demo.xsd",
+      zipped=zipped,
+    )
+    assert len(_defined_facts(instance, tmp_path / "cache", [package])) == 6
 
 
 class TestLoadModel:

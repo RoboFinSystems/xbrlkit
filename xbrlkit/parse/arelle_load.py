@@ -20,7 +20,9 @@ run alive:
 - an offline mode that never touches the network;
 - and a loud failure when a schema still cannot be resolved:
   :class:`DtsResolutionError` names the URLs, because a filing parsed against
-  a partial DTS silently loses every concept the missing schema declared.
+  a partial DTS silently loses every concept the missing schema declared. A
+  filing's own schema that a taxonomy package's catalog rewrites to a path
+  missing from the package fails the same way, as :class:`PackageRewriteError`.
 
 Usage::
 
@@ -82,6 +84,9 @@ SCHEMA_HOSTS: tuple[str, ...] = (
 # and that host answers 404; a document there is gone, not a failed fetch.
 GONE_TAXONOMY_HOSTS: tuple[str, ...] = ("archprod.service.eogs.dk",)
 
+SCHEMA_REF_TAG = "{http://www.xbrl.org/2003/linkbase}schemaRef"
+XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+
 # Fetch policy. ``FETCH_PER_SEC`` is per host and per process; a corpus run
 # across worker processes multiplies it, which is still well under what the
 # taxonomy hosts serve without complaint when the cache is warm.
@@ -112,18 +117,43 @@ class DtsResolutionError(RuntimeError):
     )
 
 
+class PackageRewriteError(DtsResolutionError):
+  """The filing's own schema is rewritten by a taxonomy package's catalog to a
+  path that is not in the package.
+
+  A catalog prefix shorter than the folder of the ``schemaRef`` keeps the rest
+  of the URL, so the rewrite lands where nothing is. Arelle loads the filing
+  without a taxonomy and every fact undefined. ``url`` is the ``schemaRef``
+  and ``path`` the rewritten location that does not exist.
+  """
+
+  def __init__(self, source: str, url: str, path: str) -> None:
+    super().__init__(source, [url])
+    self.url = url
+    self.path = path
+    self.args = (
+      f"the schema {url} of {source} is rewritten by a taxonomy package's "
+      f"catalog to {path}, which does not exist; check the catalog's "
+      "rewrite prefix against the package's folders",
+    )
+
+
 @dataclass
 class LoadState:
-  """What one controller's cache layer saw: the URLs it could not resolve
-  and how many times it backed off. Attached to the controller as
-  ``_xbrlkit_load_state``."""
+  """What one controller's cache layer saw: the URLs it could not resolve,
+  the URLs a package catalog rewrote to a path that is not there, and how many
+  times it backed off. Attached to the controller as ``_xbrlkit_load_state``."""
 
   unresolved: list[str] = field(default_factory=list)
+  missing_rewrites: dict[str, str] = field(default_factory=dict)
   backoffs: int = 0
 
   def note_unresolved(self, url: str) -> None:
     if url not in self.unresolved:
       self.unresolved.append(url)
+
+  def note_missing_rewrite(self, url: str, path: str) -> None:
+    self.missing_rewrites.setdefault(url, path)
 
 
 _limiters: dict[str, RateLimiter] = {}
@@ -161,7 +191,10 @@ def load_model(
   resolution on a URL that was never meant to be fetched.
 
   Raises :class:`DtsResolutionError` if any DTS document could not be
-  resolved, and ``RuntimeError`` if Arelle produced no document at all. A
+  resolved, :class:`PackageRewriteError` (a ``DtsResolutionError``) if a
+  ``schemaRef`` of the filing is rewritten by a package's catalog to a path
+  that is not there, and ``RuntimeError`` if Arelle produced no document at
+  all. A
   document on one of :data:`GONE_TAXONOMY_HOSTS` is the exception: the model
   comes back without the concepts it declares, and the URL stays on
   ``load_state(cntlr).unresolved`` for the caller to report.
@@ -181,6 +214,11 @@ def load_model(
     close(cntlr)
     raise RuntimeError(f"Arelle failed to load an XBRL document from: {source}")
   state = load_state(cntlr)
+  for url in _schema_ref_urls(mx):
+    if url in state.missing_rewrites:
+      path = state.missing_rewrites[url]
+      close(cntlr)
+      raise PackageRewriteError(str(source), url, path)
   if any(not _is_gone(url) for url in state.unresolved):
     unresolved = list(state.unresolved)
     close(cntlr)
@@ -193,6 +231,25 @@ def load_model(
       ", ".join(state.unresolved),
     )
   return mx
+
+
+def _schema_ref_urls(mx: Any) -> list[str]:
+  """The addresses of the ``schemaRef`` elements of the loaded instance (of
+  each document of an inline set), as Arelle resolves them."""
+  entry = mx.modelDocument
+  webcache = mx.modelManager.cntlr.webCache
+  urls: list[str] = []
+  for doc in (entry, *getattr(entry, "referencesDocument", ())):
+    root = getattr(doc, "xmlRootElement", None)
+    if root is None:
+      continue
+    for ref in root.iter(SCHEMA_REF_TAG):
+      href = ref.get(XLINK_HREF)
+      if href:
+        url = webcache.normalizeUrl(href, doc.baseForElement(ref))
+        if isinstance(url, str) and url not in urls:
+          urls.append(url)
+  return urls
 
 
 def _is_gone(url: str) -> bool:
@@ -367,6 +424,7 @@ def configure_webcache(
   _wrap_download(webcache, state)
   _wrap_getfilename(webcache, state)
   _wrap_opener(webcache, state)
+  _wrap_package_map(cntlr, state)
   return state
 
 
@@ -426,6 +484,50 @@ def _wrap_getfilename(webcache: Any, state: LoadState) -> None:
     return result
 
   webcache.getfilename = getfilename
+
+
+def _wrap_package_map(cntlr: Any, state: LoadState) -> None:
+  """Where Arelle rewrites a URL through a package catalog, check that the
+  path it lands on exists, and record the URL when it does not. Arelle goes on
+  to a file-not-found model error that nothing here would otherwise see."""
+  registry = getattr(cntlr, "packages", None)
+  original = getattr(registry, "map", None)
+  if original is None:
+    return
+  checked: set[str] = set()
+
+  def package_map(url: str | None) -> str | None:
+    mapped = original(url)
+    if (
+      isinstance(url, str)
+      and isinstance(mapped, str)
+      and mapped != url
+      and not mapped.startswith(("http://", "https://"))
+      and url not in checked
+    ):
+      checked.add(url)
+      if not _path_exists(cntlr, mapped):
+        state.note_missing_rewrite(url, mapped)
+    return mapped
+
+  registry.map = package_map
+
+
+def _path_exists(cntlr: Any, path: str) -> bool:
+  """Whether ``path`` exists, as a file or as a member of an archive. An
+  answer that cannot be got counts as present: nothing is refused on a guess."""
+  from arelle.FileSource import openFileSource
+
+  try:
+    source = openFileSource(path, cntlr)
+  except Exception:
+    return True
+  try:
+    return bool(source.exists(path))
+  except Exception:
+    return True
+  finally:
+    source.close()
 
 
 def _wrap_opener(webcache: Any, state: LoadState) -> None:
@@ -491,6 +593,7 @@ def retry_after_seconds(headers: Any, attempt: int) -> float:
 __all__ = (
   "DtsResolutionError",
   "LoadState",
+  "PackageRewriteError",
   "SCHEMA_HOSTS",
   "SEC_IXT_NAMESPACE",
   "close",
