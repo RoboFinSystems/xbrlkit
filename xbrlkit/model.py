@@ -491,8 +491,10 @@ class UndeclaredMembers(BaseModel):
   and the taxonomy has no concept for it, so the model keeps the qname as filed
   on the fact's qualifier and registers a minimal concept for it: qname,
   namespace and name, marked ``is_undeclared``, every other field at its
-  default, so no label. A fact with such a member on two axes is counted under
-  both.
+  default except ``is_domain_member`` (the filing uses it as a member), so no
+  label. A fact with such a member on two axes is counted under both. A fact
+  whose explicit member cannot be read at all has no member to name: it is
+  counted under its axis and in ``unreadable``.
   """
 
   axis: str
@@ -501,6 +503,10 @@ class UndeclaredMembers(BaseModel):
   members: list[str] = Field(default_factory=list)
   # How many distinct members the axis has, the sample capped or not.
   member_count: int = 0
+  # Facts on the axis whose explicit member the parse could not read at all (a
+  # prefix the instance never declares): counted in ``facts``, kept with the
+  # axis and no member, and in neither ``members`` nor ``member_count``.
+  unreadable: int = 0
 
 
 class ParseReport(BaseModel):

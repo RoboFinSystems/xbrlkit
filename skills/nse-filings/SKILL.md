@@ -93,7 +93,9 @@ Two things that go wrong here:
   `in-bse-fin:FourReportableSegmentRevenue02Member`. The facts are kept and the
   member is the filing's own; in `fact_grid` it reads as a qname with no label,
   so name the segment from the filing's own description facts if it has them,
-  and say the taxonomy gives no label. In the NSE results filings checked so
+  and say the taxonomy gives no label. An axis entry with `unreadable` also
+  counts facts whose member could not be read at all: there is no member to
+  name, so give the count. In the NSE results filings checked so
   far (GALLISPAT, BALLARPUR, BAJAJHIND, RELIGARE, ZEELEARN), the member name's
   leading word matches the column of the results form (`One…` the current
   quarter, `Four…` the year to date: the half-year in Q2, nine months in Q3),

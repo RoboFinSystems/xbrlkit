@@ -211,7 +211,7 @@ def to_xbrl_model(
         numeric_value = None
 
     raw_value = getattr(f, "value", None)
-    undeclared: list[tuple[str, str]] = []
+    undeclared: list[tuple[str, str | None]] = []
     dims = [] if rebuilt else _make_dims(context, mx, concepts, namespaces, undeclared)
     tally.undeclared_members(undeclared)
     source_hash = _md5(f)
@@ -333,14 +333,22 @@ class _ParseTally:
   # Every distinct undeclared member per axis, for the count beside the sample.
   undeclared_seen: dict[str, set[str]] = field(default_factory=dict)
 
-  def undeclared_members(self, found: list[tuple[str, str]]) -> None:
-    """Count one fact's undeclared explicit members, as (axis, member) pairs."""
+  def undeclared_members(self, found: list[tuple[str, str | None]]) -> None:
+    """Count one fact's undeclared explicit members, as (axis, member) pairs.
+
+    A member of ``None`` is an explicit member the parse could not read at all:
+    it is counted under its axis and in ``unreadable``, and is no member to
+    sample or count.
+    """
     if not found:
       return
     self.undeclared_facts += 1
     for axis, member in found:
       group = self.undeclared_by_axis.setdefault(axis, UndeclaredMembers(axis=axis))
       group.facts += 1
+      if member is None:
+        group.unreadable += 1
+        continue
       seen = self.undeclared_seen.setdefault(axis, set())
       if member not in seen:
         seen.add(member)
@@ -442,7 +450,15 @@ def _describe_report(report: ParseReport) -> str:
   if report.undeclared_members:
     parts.append(
       f"{report.undeclared_member_facts} fact(s) placed under undeclared member(s) ("
-      + ", ".join(f"{u.axis}: {u.facts}" for u in report.undeclared_members)
+      + ", ".join(
+        f"{u.axis}: {u.facts}"
+        + (
+          f", {u.unreadable} with a member that could not be read"
+          if u.unreadable
+          else ""
+        )
+        for u in report.undeclared_members
+      )
       + ")"
     )
   return "; ".join(parts)
@@ -874,7 +890,7 @@ def _make_dims(
   mx: ModelXbrl,
   concepts: dict[str, Concept],
   namespaces: set[str],
-  undeclared: list[tuple[str, str]] | None = None,
+  undeclared: list[tuple[str, str | None]] | None = None,
 ) -> list[DimQualifier]:
   """Extract explicit + typed dimensional qualifiers from a fact context.
 
@@ -885,7 +901,10 @@ def _make_dims(
   Arelle concept: its qname is read from the instance (Arelle's ``memberQname``) and kept as
   filed, with a minimal concept registered for it (see
   ``_register_undeclared_member``), and ``(axis, member)`` is appended to
-  ``undeclared`` so the parse can count it.
+  ``undeclared`` so the parse can count it. An explicit member Arelle reads no
+  qname for at all (a prefix the instance never declares) stays an explicit
+  dimension with no member, and is appended as ``(axis, None)`` so the parse
+  counts it under its axis too.
   """
   # segDimValues / scenDimValues are keyed by the *axis ModelConcept*, not the
   # QName, so segment/scenario is tested against mem.dimension (the axis concept).
@@ -908,6 +927,8 @@ def _make_dims(
           _register_undeclared_member(concepts, namespaces, filed)
           if undeclared is not None:
             undeclared.append((str(dim), member_qname))
+        elif undeclared is not None:
+          undeclared.append((str(dim), None))
     dims.append(
       DimQualifier(
         axis_qname=str(dim),
@@ -935,15 +956,23 @@ def _register_undeclared_member(
   serializers read an explicit member through it. Only what the filing states is
   set: the qname, its namespace and its name, and the concept is marked
   ``is_undeclared`` so an information block can take the member on an axis it
-  holds. Every other field stays at the model default; nothing the taxonomy
-  would say (a label, a period type, a type, a flag) is invented.
+  holds. It is also marked ``is_domain_member``: the filing uses it as an explicit
+  member, which is what the role means, so the serializers write it as a member
+  (``elementType: member``) and not as a plain concept. It is not marked abstract,
+  because the taxonomy never says so. Every other field stays at the model
+  default; nothing the taxonomy would say (a label, a period type, a type) is
+  invented.
   """
   qname = str(filed)
   if qname in concepts:
     return
   namespace = getattr(filed, "namespaceURI", None) or ""
   concepts[qname] = Concept(
-    qname=qname, namespace=namespace, name=filed.localName, is_undeclared=True
+    qname=qname,
+    namespace=namespace,
+    name=filed.localName,
+    is_undeclared=True,
+    is_domain_member=True,
   )
   if namespace:
     namespaces.add(namespace)
