@@ -117,6 +117,29 @@ def _dims(model: XbrlModel, concept: str = "t:Revenue") -> list[list[tuple]]:
   ]
 
 
+def _element_types(model: XbrlModel) -> dict[str, str]:
+  """Each concept's ``rs:elementType`` in the holon graph, by qname."""
+  from rdflib import RDF
+
+  from xbrlkit.serialize._kernel.jsonld import RS
+  from xbrlkit.serialize.graph import build_holon_graph
+
+  graph = build_holon_graph(model)
+  return {
+    str(graph.value(s, RS.internalId)): str(graph.value(s, RS.elementType))
+    for s in graph.subjects(RDF.type, RS.Element)
+  }
+
+
+def _round_trips(model: XbrlModel) -> list[XbrlModel]:
+  """The model read back from its holon and from its Tavi JSON."""
+  from xbrlkit.deserialize.holon import from_holon_json
+  from xbrlkit.deserialize.tavi import from_tavi_json
+  from xbrlkit.serialize import to_holon, to_tavi
+
+  return [from_holon_json(to_holon(model)), from_tavi_json(to_tavi(model))]
+
+
 UNDECLARED = (
   _dim_context("Seg2", {"t:SegAxis": "t:SegTwoMember"})
   + _fact("Revenue", "Seg2", 4)
@@ -156,10 +179,20 @@ def test_the_registered_concept_holds_only_what_the_filing_states(tmp_path: Path
     namespace="http://example.com/t",
     name="SegTwoMember",
     is_undeclared=True,
+    is_domain_member=True,
   )
   assert concept.labels == [] and concept.pref_label is None
   assert concept.period_type is None and concept.item_type is None
-  assert not concept.is_domain_member and not concept.is_abstract
+  # a filing names it as an explicit member, so its role is member (#164); it
+  # is not abstract: the taxonomy never said so
+  assert concept.is_domain_member and not concept.is_abstract
+  # the holon says member, and so does the model after a holon or Tavi round trip
+  assert _element_types(model)["t:SegTwoMember"] == "member"
+  for back in _round_trips(model):
+    assert back.concepts["t:SegTwoMember"].is_domain_member
+    assert back.concepts["t:SegTwoMember"].is_undeclared
+    assert not back.concepts["t:SegTwoMember"].is_abstract
+    assert _element_types(back)["t:SegTwoMember"] == "member"
   # a declared member keeps what the taxonomy says about it
   (tmp_path / "d").mkdir()
   declared = _parse(
@@ -547,3 +580,199 @@ def test_real_taxonomy_four_segment_rows_stay_four(tmp_path: Path):
   assert [(u.axis, u.facts) for u in model.parse_report.undeclared_members] == [
     ("in-bse-fin:ReportableSegmentsAxis", 4)
   ]
+
+
+# #164: the member's role, a member the parse cannot read at all, and what
+# fact_grid says of an undeclared member.
+
+# The prefix `nope` is declared nowhere in the instance, so Arelle reads no
+# qname for the member: the dimension is explicit and its member is None.
+UNREADABLE = (
+  '<xbrli:context id="Bad" xmlns:xbrldi="http://xbrl.org/2006/xbrldi">'
+  f"<xbrli:entity>{IDENTIFIER}<xbrli:segment>"
+  '<xbrldi:explicitMember dimension="t:SegAxis">nope:Thing</xbrldi:explicitMember>'
+  f"</xbrli:segment></xbrli:entity>{PERIOD}</xbrli:context>\n"
+)
+
+
+def test_an_unreadable_explicit_member_is_counted_under_its_axis(tmp_path: Path):
+  model = _parse(tmp_path, UNREADABLE + _fact("Revenue", "Bad", 5))
+
+  # the fact keeps its axis and no member, as before
+  assert _dims(model) == [[("t:SegAxis", None, None, True)]]
+  report = model.parse_report
+  assert report is not None
+  assert report.undeclared_member_facts == 1
+  (group,) = report.undeclared_members
+  assert (group.axis, group.facts, group.members, group.member_count) == (
+    "t:SegAxis",
+    1,
+    [],
+    0,
+  )
+  assert group.unreadable == 1
+  assert len(model.facts) == 1 and report.dropped == []
+
+
+def test_an_unreadable_member_stands_beside_an_undeclared_one(tmp_path: Path):
+  body = (
+    UNREADABLE
+    + _dim_context("Seg2", {"t:SegAxis": "t:SegTwoMember"})
+    + _fact("Revenue", "Bad", 5)
+    + _fact("Revenue", "Seg2", 4)
+    + _fact("Costs", "Seg2", 1)
+  )
+  model = _parse(tmp_path, body)
+
+  report = model.parse_report
+  assert report is not None
+  assert report.undeclared_member_facts == 3
+  (group,) = report.undeclared_members
+  assert (group.axis, group.facts, group.unreadable) == ("t:SegAxis", 3, 1)
+  # the sample and the count hold named members only
+  assert (group.members, group.member_count) == (["t:SegTwoMember"], 1)
+
+
+def test_an_unreadable_member_is_named_in_the_warning_receipt_and_description(
+  tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+  from xbrlkit.serve import tools
+  from xbrlkit.serve.session import FilingSession
+
+  (tmp_path / "t.xsd").write_text(SCHEMA)
+  instance = tmp_path / "i.xml"
+  instance.write_text(
+    HEAD
+    + UNREADABLE
+    + _dim_context("Seg2", {"t:SegAxis": "t:SegTwoMember"})
+    + _fact("Revenue", "Bad", 5)
+    + _fact("Revenue", "Seg2", 4)
+    + "</xbrli:xbrl>\n"
+  )
+  session = FilingSession(Config(cache_dir=tmp_path / "cache", arelle_offline=True))
+  with caplog.at_level(logging.WARNING, logger="xbrlkit.parse.to_model"):
+    loaded = session.load(str(instance))
+
+  assert (
+    "2 fact(s) placed under undeclared member(s) "
+    "(t:SegAxis: 2, 1 with a member that could not be read)"
+  ) in caplog.text
+  for payload in (tools.load_receipt(loaded), tools.describe_filing(loaded)):
+    report = payload["parse_report"]
+    assert report["facts_under_undeclared_members"] == 2
+    assert report["undeclared_members"] == [
+      {
+        "axis": "t:SegAxis",
+        "facts": 2,
+        "members": ["t:SegTwoMember"],
+        "member_count": 1,
+        "unreadable": 1,
+      }
+    ]
+    assert "could not be read" in report["note"]
+
+
+def test_a_readable_member_adds_no_unreadable_count(tmp_path: Path):
+  model = _parse(tmp_path, UNDECLARED)
+
+  assert model.parse_report is not None
+  assert [u.unreadable for u in model.parse_report.undeclared_members] == [0]
+
+
+def test_fact_grid_says_an_undeclared_member_is_undeclared(tmp_path: Path):
+  from xbrlkit.serve import tools
+  from xbrlkit.serve.session import FilingSession
+
+  model = _parse(tmp_path, UNDECLARED)
+  loaded = FilingSession(Config(arelle_offline=True)).put("acme", model, "synthetic")
+
+  out = tools.fact_grid(loaded, ["t:SegTwoMember"])
+  (excluded,) = out["excluded"]
+  assert excluded["concept"] == "t:SegTwoMember" and excluded["facts"] == 0
+  # its own reason: the filing names it, no taxonomy declares it
+  assert "undeclared" in excluded["reason"]
+  assert "no taxonomy declares it" in excluded["reason"]
+  assert "member" in excluded["try"]
+  # not the words for a member the taxonomy declares
+  assert not excluded["reason"].startswith("a domain member")
+
+
+def test_the_undeclared_reason_comes_before_the_domain_member_one():
+  from xbrlkit.serve.tools import _never_tagged
+
+  both = Concept(
+    qname="t:SegTwoMember",
+    namespace="http://example.com/t",
+    name="SegTwoMember",
+    is_undeclared=True,
+    is_domain_member=True,
+  )
+  declared = both.model_copy(update={"is_undeclared": False})
+  assert "no taxonomy declares it" in _never_tagged(both)["reason"]
+  assert "no taxonomy declares it" not in _never_tagged(declared)["reason"]
+  assert _never_tagged(declared)["reason"].startswith("a domain member")
+  # abstract still answers first for a concept that is both
+  abstract = both.model_copy(update={"is_abstract": True, "is_undeclared": False})
+  assert _never_tagged(abstract)["reason"].startswith("abstract")
+
+
+def _block_with_undeclared(flag: bool):
+  """The lease-cost block of the information-block fixture, with a segment
+  breakdown under a member no domain lists, the member's role set or not."""
+  from tests.test_information_block import _breakdown, _model, _with
+  from xbrlkit.serve import LoadedFiling, build_text
+
+  base = _model()
+  member = "acme:FourSegmentRevenue02Member"
+  concepts = dict(base.concepts)
+  concepts[member] = Concept(
+    qname=member,
+    namespace="http://acme.example/20241231",
+    name="FourSegmentRevenue02Member",
+    is_undeclared=True,
+    is_domain_member=flag,
+  )
+  m = _with(
+    base.model_copy(update={"concepts": concepts}),
+    facts=[_breakdown("und", "us-gaap:OperatingLeaseCost", member, "D-2024")],
+  )
+  text, sections = build_text(m, html=None)
+  return LoadedFiling(id="acme", source="memory", model=m, text=text, sections=sections)
+
+
+def test_information_block_and_fact_grid_answer_the_same_with_the_role_set():
+  from xbrlkit.serve import tools
+
+  answers = []
+  for flag in (False, True):
+    loaded = _block_with_undeclared(flag)
+    block = tools.information_block(loaded, "LeasesLeaseCostDetails")
+    grid = tools.fact_grid(loaded, ["OperatingLeaseCost"], include_dimensions=True)
+    answers.append((block, grid))
+
+  assert answers[0] == answers[1]
+  block, grid = answers[1]
+  # the undeclared breakdown is in both
+  assert "acme:FourSegmentRevenue02Member" in str(block["rows"])
+  assert "acme:FourSegmentRevenue02Member" in str(grid["rows"])
+
+
+def test_a_block_admits_an_undeclared_member_with_the_role_set():
+  from tests.test_information_block import COST_ROLE, _breakdown, _model, _with
+  from xbrlkit.information_block import fact_membership, plan_blocks
+
+  base = _model()
+  member = "acme:FourSegmentRevenue02Member"
+  concepts = dict(base.concepts)
+  concepts[member] = Concept(
+    qname=member,
+    namespace="http://acme.example/20241231",
+    name="FourSegmentRevenue02Member",
+    is_undeclared=True,
+    is_domain_member=True,
+  )
+  m = _with(
+    base.model_copy(update={"concepts": concepts}),
+    facts=[_breakdown("und", "us-gaap:OperatingLeaseCost", member, "D-2024")],
+  )
+  assert "und" in {f.id for f in fact_membership(m, plan_blocks(m))[COST_ROLE]}
