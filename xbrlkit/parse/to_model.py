@@ -252,6 +252,7 @@ def to_xbrl_model(
   # Networks last: their arc endpoints (abstract headers, subtotals, hypercube
   # wiring) complete the concept coverage and add their namespaces.
   networks = _make_networks(mx, concepts, namespaces)
+  _mark_domain_members(concepts, facts, networks)
 
   updated_filing = filing.model_copy(
     update={
@@ -750,7 +751,6 @@ def _make_concept(mx: ModelXbrl, concept: Any) -> Concept:
     is_textblock=bool(getattr(concept, "isTextBlock", False)),
     is_hypercube_item=bool(getattr(concept, "isHypercubeItem", False)),
     is_dimension_item=bool(getattr(concept, "isDimensionItem", False)),
-    is_domain_member=bool(getattr(concept, "isDomainMember", False)),
     is_shares=bool(getattr(concept, "isShares", False)),
     is_integer=bool(getattr(concept, "isInteger", False)),
     is_fraction=bool(getattr(concept, "isFraction", False)),
@@ -773,6 +773,42 @@ def _make_concept(mx: ModelXbrl, concept: Any) -> Concept:
     labels=labels,
     references=references,
   )
+
+
+def _mark_domain_members(
+  concepts: dict[str, Concept], facts: list[XbrlFact], networks: list[Network]
+) -> None:
+  """Set ``is_domain_member`` on the concepts the filing uses as dimension members.
+
+  That is an explicit member on a fact's context, or a domain, default or member
+  in a dimension's tree in the definition linkbase. Arelle's ``isDomainMember``
+  is not read: in XDT any primary item may stand in a domain, so it is true of
+  every line item and presentation header too.
+  """
+  members = {d.member_qname for f in facts for d in f.dims if d.member_qname}
+  arcs: dict[tuple[str, str, str], list[Arc]] = defaultdict(list)
+  queue: list[tuple[str, str]] = []
+  for network in networks:
+    if network.kind != "definition":
+      continue
+    for arc in network.arcs:
+      arcs[(network.role_uri, arc.arcrole or "", arc.from_qname)].append(arc)
+      if arc.arcrole in (XbrlConst.dimensionDomain, XbrlConst.dimensionDefault):
+        queue.append((arc.to_qname, arc.target_role or network.role_uri))
+  seen: set[tuple[str, str]] = set()
+  while queue:
+    member, role = queue.pop()
+    if (member, role) in seen:
+      continue
+    seen.add((member, role))
+    members.add(member)
+    for arc in arcs.get((role, XbrlConst.domainMember, member), []):
+      queue.append((arc.to_qname, arc.target_role or role))
+  for qname in members:
+    concept = concepts.get(qname)
+    if concept is None or concept.is_dimension_item or concept.is_hypercube_item:
+      continue
+    concept.is_domain_member = True
 
 
 def _make_references(mx: ModelXbrl, concept: Any) -> list[Reference]:
