@@ -711,9 +711,12 @@ def test_the_undeclared_reason_comes_before_the_domain_member_one():
   assert "no taxonomy declares it" in _never_tagged(both)["reason"]
   assert "no taxonomy declares it" not in _never_tagged(declared)["reason"]
   assert _never_tagged(declared)["reason"].startswith("a domain member")
-  # abstract still answers first for a concept that is both
+  # a declared member is a member even when abstract, as most are
   abstract = both.model_copy(update={"is_abstract": True, "is_undeclared": False})
-  assert _never_tagged(abstract)["reason"].startswith("abstract")
+  assert _never_tagged(abstract)["reason"].startswith("a domain member")
+  # an abstract concept that is no member is a header
+  header = abstract.model_copy(update={"is_domain_member": False})
+  assert _never_tagged(header)["reason"].startswith("abstract")
 
 
 def _block_with_undeclared(flag: bool):
