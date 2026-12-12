@@ -117,6 +117,13 @@ the graph can be read alone.
 | `rs:Dimension` | `rs:axis` → an `rs:Element` here | `rs:member` → an `rs:Element` here, or `rs:typedValue`; `rs:isExplicit`, `rs:isTyped`, `rs:axisType` |
 | `rs:InformationBlock` | `rs:structure` (an IRI); `rs:factSet` (an IRI); `rs:internalId`; `skos:prefLabel` | `rs:blockType` |
 
+`rs:elementType` is the element's structural role. `member` is written only for
+an element the report uses as a dimension member; a line item is `concept` and a
+presentation header is `abstract`. A holon written by xbrlkit 0.30.1 or earlier
+from a filing says `member` for line items and headers too. It still reads, and
+its `rs:abstract` still marks the headers, but the line items cannot be told
+from members by `rs:elementType`: build it again from the filing for that.
+
 A numeric fact carries its number and a nonnumeric fact carries none. An
 instant period that states no instant, or a duration with no end date, is a
 warning: unusual, and still readable.

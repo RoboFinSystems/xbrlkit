@@ -1471,18 +1471,13 @@ def _never_tagged(concept: Concept | None) -> dict[str, str]:
   ``_resolve_concepts`` matches against ``model.concepts``, which the parse
   fills from facts, dimension axes and members, *and* network-arc endpoints —
   so a name resolves whenever the filing's own taxonomy uses it, tagged or
-  not. Measured over three filers, everything that lands here is an abstract
-  or a member: `resolve_element` ranks both among its matches, and its own
-  advice is to pass what it returns to `fact_grid`. Neither is a reportable
-  value, and saying which it is beats an empty answer.
+  not. What lands here is mostly a header, a member or a line item the filing
+  never tags: `resolve_element` ranks all of them among its matches, and its
+  own advice is to pass what it returns to `fact_grid`. None has a value to
+  give, and saying which it is beats an empty answer.
   """
   if concept is None:
     return {"reason": "the filing declares it but reports no fact for it"}
-  if concept.is_abstract:
-    return {
-      "reason": "abstract — a presentation header, not a reported value",
-      "try": "statement or information_block renders the rows beneath it",
-    }
   if concept.is_undeclared:
     # Checked before the domain-member branch: the parse marks it a member too.
     return {
@@ -1496,6 +1491,12 @@ def _never_tagged(concept: Concept | None) -> dict[str, str]:
     return {
       "reason": "a domain member — it qualifies other facts, it does not carry one",
       "try": "pass it as `member` alongside the concept you want broken out",
+    }
+  # After the member branches: a declared member is usually abstract too.
+  if concept.is_abstract:
+    return {
+      "reason": "abstract — a presentation header, not a reported value",
+      "try": "statement or information_block renders the rows beneath it",
     }
   if concept.is_dimension_item:
     return {
@@ -2277,8 +2278,8 @@ def information_block(
       "label": _label_for_role(concept, label_role),
     }
     # Headers, axes, hypercubes and the cube's members carry no facts of
-    # their own. (``is_domain_member`` is not the test: in XDT every primary
-    # item is a domain member, so that flag is true of a line item too.)
+    # their own. (``is_domain_member`` is not the test: a holon published
+    # before #167 marks every primary item, a line item included.)
     structural = qname in structural_names or (
       concept is not None
       and (

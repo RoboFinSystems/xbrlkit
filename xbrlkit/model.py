@@ -168,6 +168,8 @@ class Concept(BaseModel):
   is_textblock: bool = False
   is_hypercube_item: bool = False
   is_dimension_item: bool = False
+  # Used as a dimension member: on a fact's context, or in a dimension's domain.
+  # Not XDT's wider sense, in which every primary item is a domain member.
   is_domain_member: bool = False
   is_shares: bool = False
   is_integer: bool = False
