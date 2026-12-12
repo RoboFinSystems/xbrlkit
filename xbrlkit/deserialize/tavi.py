@@ -437,6 +437,7 @@ def _concept(
       balance = value if value in ("debit", "credit") else None
 
   numeric = item_type in NUMERIC_ITEM_TYPES or (base_type in NUMERIC_BASE_TYPES)
+  undeclared = _report_property(obj, "rs:undeclared", namespaces) is True
   prefix, _, local = qname.partition(":")
   return Concept(
     qname=qname,
@@ -454,7 +455,9 @@ def _concept(
     item_type_namespace=item_type_namespace,
     base_xsd_type=base_type,
     nillable=bool(obj.get("nillable", False)),
-    is_undeclared=_report_property(obj, "rs:undeclared", namespaces) is True,
+    is_undeclared=undeclared,
+    # an undeclared member is a member: the parse marks it so (xbrlkit #164)
+    is_domain_member=undeclared,
     # A text fact is settled by the emitter's own signal — the language
     # dimension it writes for text facts and nothing else, applied in
     # `_mark_text_facts`. A text block is one whatever its facts carry.

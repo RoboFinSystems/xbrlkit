@@ -1011,6 +1011,7 @@ def _describe_parse_report(report: ParseReport) -> dict[str, Any]:
         "facts": u.facts,
         "members": u.members,
         "member_count": u.member_count,
+        **({"unreadable": u.unreadable} if u.unreadable else {}),
       }
       for u in report.undeclared_members
     ]
@@ -1021,6 +1022,13 @@ def _describe_parse_report(report: ParseReport) -> dict[str, Any]:
       "`members` samples them (`member_count` says how many there are). They are "
       "counted by axis, a fact under two undeclared members once under each"
     )
+    if any(u.unreadable for u in report.undeclared_members):
+      notes.append(
+        "`unreadable` counts facts on the axis whose explicit member could not "
+        "be read at all (a prefix the filing never declares): they keep the axis "
+        "and have no member, so they are in `facts` and in neither `members` "
+        "nor `member_count`"
+      )
   out["note"] = "; ".join(notes) + "."
   return out
 
@@ -1474,6 +1482,15 @@ def _never_tagged(concept: Concept | None) -> dict[str, str]:
     return {
       "reason": "abstract — a presentation header, not a reported value",
       "try": "statement or information_block renders the rows beneath it",
+    }
+  if concept.is_undeclared:
+    # Checked before the domain-member branch: the parse marks it a member too.
+    return {
+      "reason": (
+        "an undeclared member — the filing names it and no taxonomy declares it; "
+        "it qualifies other facts, it does not carry one"
+      ),
+      "try": "pass it as `member` alongside the concept you want broken out",
     }
   if concept.is_domain_member:
     return {

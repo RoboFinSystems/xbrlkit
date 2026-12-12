@@ -116,8 +116,10 @@ that axis. Arelle resolves no concept for such a member. The facts are not
 dropped and keep their value: the fact's qualifier carries the member as filed
 (Arelle's `memberQname`, read from the instance), and the model registers a
 minimal `Concept` for it with only the qname, namespace and name from the filing,
-marked `is_undeclared`, and every other field at its default. It has no label,
-type or period type because the taxonomy gives none. The mark travels through
+marked `is_undeclared` and `is_domain_member` (the filing uses it as an explicit
+member, so the holon writes `elementType: member`; it is not marked abstract,
+which the taxonomy never says), and every other field at its default. It has no
+label, type or period type because the taxonomy gives none. The mark travels through
 the holon (`rs:undeclared`) and Tavi (the `rs:undeclared` concept property),
 and an information block takes such a member on an axis its cube or its
 presentation holds, since no domain or presentation can list it.
@@ -135,9 +137,13 @@ decides.
 member and `parse_report.undeclared_members` counts them by axis (each entry has
 the axis, the fact count, a sample of up to five members and `member_count`,
 the number of distinct members). A fact with undeclared
-members on two axes is counted once in the total and once under each axis. The
+members on two axes is counted once in the total and once under each axis. An
+explicit member Arelle reads no qname for at all (a prefix the instance never
+declares) keeps its axis and has no member; it is counted under that axis and in
+`unreadable`, and is in neither `members` nor `member_count`. The
 load warning and `describe_filing` carry the same counts. In `fact_grid` such a
-member reads as a bare qname with no label. The minimal concept also appears in
+member reads as a bare qname with no label, and asked for by name it is reported
+as an undeclared member, not as a declared one. The minimal concept also appears in
 `concepts_in_dts` and in `resolve_element` results, with no label, no type and
 no facts of its own.
 
