@@ -110,9 +110,10 @@ mismatch. Compare the two filings before relying on such a period.
 ### Which concepts are domain members
 
 `Concept.is_domain_member` marks a concept the filing uses as a dimension
-member: an explicit member on a fact's context, or a domain, default or member
-in a dimension's tree in the definition linkbase (`dimension-domain`,
-`dimension-default`, then `domain-member`, following `targetRole`). It is not
+member: an explicit member on a fact's context, a domain or member in a
+dimension's tree in the definition linkbase (`dimension-domain`, then
+`domain-member`, following `targetRole`), or a dimension's default
+(`dimension-default`, the target alone). It is not
 Arelle's `isDomainMember`: in XDT any primary item may stand in a domain, so
 that is true of every line item and presentation header as well. A member a
 presentation tree lists but no fact and no dimension uses is not marked.

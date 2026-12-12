@@ -1478,11 +1478,6 @@ def _never_tagged(concept: Concept | None) -> dict[str, str]:
   """
   if concept is None:
     return {"reason": "the filing declares it but reports no fact for it"}
-  if concept.is_abstract:
-    return {
-      "reason": "abstract — a presentation header, not a reported value",
-      "try": "statement or information_block renders the rows beneath it",
-    }
   if concept.is_undeclared:
     # Checked before the domain-member branch: the parse marks it a member too.
     return {
@@ -1496,6 +1491,12 @@ def _never_tagged(concept: Concept | None) -> dict[str, str]:
     return {
       "reason": "a domain member — it qualifies other facts, it does not carry one",
       "try": "pass it as `member` alongside the concept you want broken out",
+    }
+  # After the member branches: a declared member is usually abstract too.
+  if concept.is_abstract:
+    return {
+      "reason": "abstract — a presentation header, not a reported value",
+      "try": "statement or information_block renders the rows beneath it",
     }
   if concept.is_dimension_item:
     return {

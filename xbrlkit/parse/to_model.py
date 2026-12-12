@@ -780,8 +780,11 @@ def _mark_domain_members(
 ) -> None:
   """Set ``is_domain_member`` on the concepts the filing uses as dimension members.
 
-  That is an explicit member on a fact's context, or a domain, default or member
-  in a dimension's tree in the definition linkbase. Arelle's ``isDomainMember``
+  That is an explicit member on a fact's context, a domain or member in a
+  dimension's tree in the definition linkbase, or a dimension's default. A
+  default must be a member of the domain (XBRL Dimensions 2.7.1), so its
+  descendants are reached from there and no tree is walked from the default
+  itself: under it may sit a primary-item hierarchy. Arelle's ``isDomainMember``
   is not read: in XDT any primary item may stand in a domain, so it is true of
   every line item and presentation header too.
   """
@@ -793,8 +796,10 @@ def _mark_domain_members(
       continue
     for arc in network.arcs:
       arcs[(network.role_uri, arc.arcrole or "", arc.from_qname)].append(arc)
-      if arc.arcrole in (XbrlConst.dimensionDomain, XbrlConst.dimensionDefault):
+      if arc.arcrole == XbrlConst.dimensionDomain:
         queue.append((arc.to_qname, arc.target_role or network.role_uri))
+      elif arc.arcrole == XbrlConst.dimensionDefault:
+        members.add(arc.to_qname)
   seen: set[tuple[str, str]] = set()
   while queue:
     member, role = queue.pop()
