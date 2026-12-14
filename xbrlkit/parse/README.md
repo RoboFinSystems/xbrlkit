@@ -117,6 +117,9 @@ dimension's tree in the definition linkbase (`dimension-domain`, then
 Arelle's `isDomainMember`: in XDT any primary item may stand in a domain, so
 that is true of every line item and presentation header as well. A member a
 presentation tree lists but no fact and no dimension uses is not marked.
+A member is usually declared abstract, so the holon writes such a member as
+`abstract`, not `member`. For a filing with no definition linkbase, this means a
+member no fact uses is never marked.
 
 The holon's `elementType`, the LPG `Element.is_domain_member` and ClawDog's
 `lg:isDomainMember` all come from this flag.
