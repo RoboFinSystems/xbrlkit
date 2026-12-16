@@ -66,16 +66,13 @@ def _normalize(value: str | None) -> str:
   return (value or "").replace("’", "'").lower()
 
 
-def _normalize_uri(value: str | None) -> str:
+def _normalize_role_name(local: str) -> str:
   """Normalize a role URI's local name for phrase matching.
 
   Role URIs carry the statement name as a camelCase / hyphenated segment
   (``.../BalanceSheet``, ``.../StatementOfCashFlows``) rather than prose, so
   split camelCase and separators back into words before matching.
   """
-  if not value:
-    return ""
-  local = re.split(r"[/#]", value)[-1] or value
   spaced = _CAMEL_BOUNDARY.sub(" ", local)
   spaced = re.sub(r"[-_.]+", " ", spaced)
   return spaced.replace("’", "'").lower()
@@ -94,6 +91,20 @@ _ROOT_ABSTRACTS: dict[str, str] = {
   "IncomeStatementAbstract": "income_statement",
   "StatementOfComprehensiveIncomeAbstract": "income_statement",
   "StatementOfIncomeAndComprehensiveIncomeAbstract": "income_statement",
+}
+
+
+# NSE uses "financial result format" and "assets and liabilities" in its
+# primary statements. Match whole role names since disclosures share the words.
+_NSE_ROLE_NAMES: dict[str, str] = {
+  "QuarterlyAndHalfYearlyFinancialResultFormatIndAS": "income_statement",
+  "QuarterlyAndHalfYearlyFinancialResultFormatMain": "income_statement",
+  "QuarterlyAndHalfYearlyFinancialResultFormatBanking": "income_statement",
+  "QuarterlyAndHalfYearlyFinancialResultFormatNBFC": "income_statement",
+  "StatementOfAssetsAndLiabilitiesIndAS": "balance_sheet",
+  "StatementOfAssetsAndLiabilitiesMain": "balance_sheet",
+  "StatementOfAssetsAndLiabilitiesBanking": "balance_sheet",
+  "StatementOfAssetsAndLiabilitiesNBFC": "balance_sheet",
 }
 
 
@@ -140,10 +151,11 @@ def classify_network(
   result = _match(definition_text) if definition_text else None
   if result is not None:
     return result
-  role_text = _normalize_uri(role_uri)
+  local = re.split(r"[/#]", role_uri)[-1]
+  role_text = _normalize_role_name(local or role_uri)
   if "parenthetical" in role_text:
     return None
-  result = _match(role_text)
+  result = _NSE_ROLE_NAMES.get(local) or _match(role_text)
   if result is not None:
     return result
   return _match_root(root)

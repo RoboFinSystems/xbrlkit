@@ -634,6 +634,28 @@ def test_statement_columns_put_the_year_before_its_fourth_quarter() -> None:
   assert keys[:2] == ["2024-01-01..2024-12-31", "2024-10-01..2024-12-31"]
 
 
+def test_statement_resolves_nse_roles(loaded: LoadedFiling) -> None:
+  base = "http://www.sebi.gov.in/xbrl/IntegratedFinance_IndAS/role/in-capmkt-roles/"
+  results = base + "QuarterlyAndHalfYearlyFinancialResultFormatIndAS"
+  assets = base + "StatementOfAssetsAndLiabilitiesIndAS"
+  loaded.model.networks[:] = [
+    Network(
+      role_uri=results,
+      definition="[100200] Quarterly and half yearly financial result format [Ind AS]",
+      kind="presentation",
+      arcs=[Arc(from_qname="in-capmkt:ResultsAbstract", to_qname="us-gaap:Revenues")],
+    ),
+    Network(
+      role_uri=assets,
+      definition="[100300] Statement of assets and liabilities [Ind AS]",
+      kind="presentation",
+      arcs=[Arc(from_qname="in-capmkt:AssetsAbstract", to_qname="us-gaap:Cash")],
+    ),
+  ]
+  assert tools.statement(loaded, "income_statement")["statement"]["role"] == results
+  assert tools.statement(loaded, "balance_sheet")["statement"]["role"] == assets
+
+
 def test_income_taxes_note_is_not_an_income_statement() -> None:
   model = _model()
   model.networks.append(

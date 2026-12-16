@@ -12,6 +12,8 @@ import json
 from datetime import date
 from typing import Any
 
+import pytest
+
 from xbrlkit.model import (
   Arc,
   Concept,
@@ -148,6 +150,24 @@ def _all_nodes(doc: dict[str, Any]) -> list[dict[str, Any]]:
     elif isinstance(entry, dict):
       nodes.append(entry)
   return nodes
+
+
+@pytest.mark.parametrize("family", ["IndAS", "Main", "Banking", "NBFC"])
+@pytest.mark.parametrize(
+  ("name", "kind"),
+  [
+    ("QuarterlyAndHalfYearlyFinancialResultFormat", "income_statement"),
+    ("StatementOfAssetsAndLiabilities", "balance_sheet"),
+  ],
+)
+def test_nse_statement_role(name: str, family: str, kind: str) -> None:
+  role = f"http://www.sebi.gov.in/xbrl/role/{name}{family}"
+  assert classify_network(role, None) == kind
+
+
+def test_nse_role_must_match_in_full() -> None:
+  role = "http://example.com/role/StatementOfAssetsAndLiabilitiesIndASDetails"
+  assert classify_network(role, "Financial result and assets and liabilities") is None
 
 
 def test_classify_network() -> None:
