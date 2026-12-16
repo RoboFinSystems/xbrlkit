@@ -657,11 +657,12 @@ def _dimensional(model: XbrlModel) -> Dimensional:
   # An axis with a default member is one a fact may omit: XBRL fills the gap
   # with the default, which is exactly what Tavi's `optional` cube dimension
   # means (section 5.10.1). Defaults are declared once, globally.
-  defaulted_axes: frozenset[str] = frozenset(
-    arc.from_qname
+  defaults = {
+    arc.from_qname: arc.to_qname
     for bucket in by_role.values()
     for arc in bucket.get(DIM_DIMENSION_DEFAULT, [])
-  )
+  }
+  defaulted_axes = frozenset(defaults)
 
   dimensions: dict[str, dict[str, object]] = {}
   domain_classes: dict[str, dict[str, object]] = {}
@@ -732,12 +733,48 @@ def _dimensional(model: XbrlModel) -> Dimensional:
       )
       out.cube_spaces.append((frozenset(axes), frozenset(axes) - defaulted_axes))
 
+  # A dimension-domain declaration can stand outside a cube. Keep the
+  # cube walk's choice of domain for axes it already reached.
+  for bucket in by_role.values():
+    for arc in bucket.get(DIM_DIMENSION_DOMAIN, []):
+      axis, domain = arc.from_qname, arc.to_qname
+      if axis not in dimensions:
+        dimensions[axis] = {"name": axis, "domainClass": domain}
+        domain_classes[domain] = {"name": domain}
+        out.claimed.update((axis, domain))
+
+  # A default belongs to its axis's domain even without a domain-member
+  # arc. Only the edges walked above belong in the domain network.
+  for axis, member in defaults.items():
+    concept = model.concepts.get(member)
+    if concept is not None and concept.is_undeclared:
+      continue
+    domain = dimensions.get(axis, {}).get("domainClass")
+    if isinstance(domain, str) and member not in domain_classes:
+      member_domain_classes.setdefault(member, set()).add(domain)
+      out.claimed.add(member)
+
+  # A fact's context can be the only use of an axis or member. Undeclared
+  # members stay concepts so they keep rs:undeclared.
+  for qname, concept in model.concepts.items():
+    if qname in out.claimed or concept.is_undeclared:
+      continue
+    if concept.is_dimension_item:
+      dimensions[qname] = {"name": qname}
+    elif concept.is_domain_member:
+      member_domain_classes[qname] = set()
+    else:
+      continue
+    out.claimed.add(qname)
+
   out.dimensions = [dimensions[axis] for axis in sorted(dimensions)]
   out.domain_classes = [domain_classes[d] for d in sorted(domain_classes)]
   for member in sorted(member_domain_classes):
-    out.members.append(
-      {"name": member, "domainClasses": sorted(member_domain_classes[member])}
-    )
+    # Section 5.5.1: domainClasses is optional, but non-empty when present.
+    obj: dict[str, object] = {"name": member}
+    if classes := member_domain_classes[member]:
+      obj["domainClasses"] = sorted(classes)
+    out.members.append(obj)
 
   # Section 8.5.2.5 requires every fact to fall inside some positive cube, and
   # undimensioned facts fall inside none of the hypercubes above. An open cube

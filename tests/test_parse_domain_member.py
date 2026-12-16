@@ -240,9 +240,27 @@ def test_a_tavi_round_trip_keeps_line_items_headers_and_members(model: XbrlModel
     assert not back.concepts[qname].is_domain_member, qname
   header = back.concepts["t:IncomeHeader"]
   assert header.is_abstract and not header.is_domain_member
-  # Tavi gives an object of its own to a domain and its members
-  for qname in ("t:SegDomain", "t:UsedMember", "t:DeclaredMember", "t:NestedMember"):
+  for qname in MEMBERS:
     assert back.concepts[qname].is_domain_member, qname
+  for qname in ("t:SegAxis", "t:RegionAxis"):
+    assert back.concepts[qname].is_dimension_item, qname
+
+
+def test_tavi_writes_the_axis_and_member_used_only_on_a_context(model: XbrlModel):
+  document = json.loads(to_tavi(model))["xbrlModel"]
+  assert {"name": "t:RegionAxis"} in document["dimensions"]
+  assert {"name": "t:NorthMember"} in document["members"]
+  headings = {h["name"] for h in document["headings"]}
+  assert headings.isdisjoint({"t:RegionAxis", "t:NorthMember"})
+
+
+def test_tavi_writes_the_default_in_its_domain_without_adding_an_arc(model: XbrlModel):
+  document = json.loads(to_tavi(model))["xbrlModel"]
+  default = "t:DefaultMember"
+  assert {"name": default, "domainClasses": ["t:SegDomain"]} in document["members"]
+  assert default not in {h["name"] for h in document["headings"]}
+  for network in document["domainNetworks"]:
+    assert default not in {r["target"] for r in network["relationships"]}
 
 
 def test_the_lpg_and_clawdog_flags_match_the_model(model: XbrlModel):
