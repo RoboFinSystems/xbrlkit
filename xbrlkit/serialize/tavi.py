@@ -772,13 +772,16 @@ def _dimensional(model: XbrlModel) -> Dimensional:
 
   # A fact's context can be the only use of an axis or member. Undeclared
   # members keep rs:undeclared and concepts with facts keep their datatype.
+  # The context is the test, not ``is_domain_member``: a holon written before
+  # #167 sets that on every primary item, line items and headers included.
   reported = {fact.concept_qname for fact in model.facts}
+  on_context = {dim.member_qname for fact in model.facts for dim in fact.dims}
   for qname, concept in model.concepts.items():
     if qname in out.claimed or concept.is_undeclared:
       continue
     if concept.is_dimension_item:
       dimensions[qname] = {"name": qname}
-    elif concept.is_domain_member and qname not in reported:
+    elif qname in on_context and qname not in reported:
       member_domain_classes[qname] = set()
     else:
       continue

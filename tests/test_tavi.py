@@ -819,11 +819,54 @@ def test_missing_domain_class_ambiguity() -> None:
 def test_member_with_facts_keeps_its_datatype() -> None:
   model = _model()
   model.concepts["us-gaap:Assets"].is_domain_member = True
+  # A context names it as a member too, so its own facts are what keep it.
+  model.facts[1].dims.append(
+    DimQualifier(axis_qname="us-gaap:SegmentAxis", member_qname="us-gaap:Assets")
+  )
   document, _ = to_tavi_report(model)
   report = document["xbrlModel"]
   concepts = {c["name"]: c for c in report["concepts"]}
   assert concepts["us-gaap:Assets"]["dataType"] == "xbrlr:monetary"
   assert all(m["name"] != "us-gaap:Assets" for m in report["members"])
+
+
+def test_only_a_context_makes_a_member_outside_every_domain() -> None:
+  """A holon written before #167 marks line items and headers as members."""
+  model = _model()
+  acme = "http://acme.example/2024"
+  executives = ("FirstOfficerMember", "SecondOfficerMember")
+  for name in executives:
+    model.concepts[f"acme:{name}"] = Concept(
+      qname=f"acme:{name}",
+      namespace=acme,
+      name=name,
+      is_abstract=True,
+      is_domain_member=True,
+    )
+    model.facts[1].dims.append(
+      DimQualifier(axis_qname="ecd:IndividualAxis", member_qname=f"acme:{name}")
+    )
+  # Neither has a fact of its own, and no context names either.
+  model.concepts["us-gaap:Liabilities"] = Concept(
+    qname="us-gaap:Liabilities",
+    namespace=US_GAAP,
+    name="Liabilities",
+    period_type="instant",
+    is_numeric=True,
+    item_type="monetaryItemType",
+    is_domain_member=True,
+  )
+  model.concepts["us-gaap:AssetsAbstract"].is_domain_member = True
+
+  document, _ = to_tavi_report(model)
+  report = document["xbrlModel"]
+  members = {m["name"]: m for m in report["members"]}
+  for name in executives:
+    assert members[f"acme:{name}"] == {"name": f"acme:{name}"}
+  assert members.keys().isdisjoint({"us-gaap:Liabilities", "us-gaap:AssetsAbstract"})
+  concepts = {c["name"]: c for c in report["concepts"]}
+  assert concepts["us-gaap:Liabilities"]["dataType"] == "xbrlr:monetary"
+  assert "us-gaap:AssetsAbstract" in {h["name"] for h in report["headings"]}
 
 
 def test_one_hypercube_in_two_roles_is_two_cubes() -> None:
