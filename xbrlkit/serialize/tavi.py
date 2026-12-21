@@ -395,6 +395,16 @@ SPEC_AMBIGUITIES: tuple[dict[str, str], ...] = (
       "QName set, instead."
     ),
   },
+  {
+    "id": "missing-domain-class",
+    "where": "section 5.7.1, dimension object",
+    "issue": (
+      "Section 5.7.1 requires domainClass on a dimension object. An axis used "
+      "only on a context has no declared domain, and a typed axis has no "
+      "domain class either."
+    ),
+    "choice": "Omit domainClass when the axis has no declared domain.",
+  },
 )
 
 
@@ -410,14 +420,12 @@ _DUPLICATE_LABEL_ROLES: frozenset[str] = frozenset(
 )
 
 
-def _ambiguities_arising(model: XbrlModel) -> dict[str, bool]:
+def _ambiguities_arising(model: XbrlModel, dimensional: Dimensional) -> dict[str, bool]:
   """Which SPEC_AMBIGUITIES this document forces a decision on.
 
   Most arise on every document by construction (a namespace is bound, a
-  period literal is written). Two depend on what the filing carries: the
-  label-role duplicates only matter to a filing that uses one of the four
-  affected roles, and the language case only to one whose tags are not
-  already lower case. Entries absent here arise.
+  period literal is written). Label roles, language case and dimensions
+  without a domain class depend on the filing. Entries absent here arise.
   """
   roles = {
     label.role
@@ -429,6 +437,9 @@ def _ambiguities_arising(model: XbrlModel) -> dict[str, bool]:
   return {
     "duplicate-label-uris": bool(roles & _DUPLICATE_LABEL_ROLES),
     "language-case": any(tag != language_tag(tag) for tag in tags),
+    "missing-domain-class": any(
+      "domainClass" not in axis for axis in dimensional.dimensions
+    ),
   }
 
 
@@ -525,7 +536,7 @@ def to_tavi_report(
   multi_section = any(len(names) > 1 for names in fact_groups.values())
   if multi_section:
     namespaces.setdefault("rs", HOLON_VOCAB)
-  gaps.ambiguities_arising = _ambiguities_arising(model)
+  gaps.ambiguities_arising = _ambiguities_arising(model, dimensional)
 
   xbrl_model: dict[str, object] = {
     "name": f"{REPORT_PREFIX}:Report",
@@ -733,18 +744,23 @@ def _dimensional(model: XbrlModel) -> Dimensional:
       )
       out.cube_spaces.append((frozenset(axes), frozenset(axes) - defaulted_axes))
 
-  # A dimension-domain declaration can stand outside a cube. Keep the
-  # cube walk's choice of domain for axes it already reached.
-  for bucket in by_role.values():
+  # An axis outside every cube can declare its domain in several roles.
+  # Keep the first domain on the axis and walk the members in each role.
+  cube_axes = set(dimensions)
+  for role, bucket in by_role.items():
     for arc in bucket.get(DIM_DIMENSION_DOMAIN, []):
       axis, domain = arc.from_qname, arc.to_qname
-      if axis not in dimensions:
-        dimensions[axis] = {"name": axis, "domainClass": domain}
-        domain_classes[domain] = {"name": domain}
-        out.claimed.update((axis, domain))
+      if axis in cube_axes:
+        continue
+      dimensions.setdefault(axis, {"name": axis, "domainClass": domain})
+      domain_classes[domain] = {"name": domain}
+      out.claimed.update((axis, domain))
+      for _, member in _walk_domain(domain, arc.target_role or role, arcs_from):
+        out.claimed.add(member)
+        member_domain_classes.setdefault(member, set()).add(domain)
 
   # A default belongs to its axis's domain even without a domain-member
-  # arc. Only the edges walked above belong in the domain network.
+  # arc. Only the cube walk creates domain networks.
   for axis, member in defaults.items():
     concept = model.concepts.get(member)
     if concept is not None and concept.is_undeclared:
@@ -755,13 +771,14 @@ def _dimensional(model: XbrlModel) -> Dimensional:
       out.claimed.add(member)
 
   # A fact's context can be the only use of an axis or member. Undeclared
-  # members stay concepts so they keep rs:undeclared.
+  # members keep rs:undeclared and concepts with facts keep their datatype.
+  reported = {fact.concept_qname for fact in model.facts}
   for qname, concept in model.concepts.items():
     if qname in out.claimed or concept.is_undeclared:
       continue
     if concept.is_dimension_item:
       dimensions[qname] = {"name": qname}
-    elif concept.is_domain_member:
+    elif concept.is_domain_member and qname not in reported:
       member_domain_classes[qname] = set()
     else:
       continue
