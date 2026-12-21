@@ -700,9 +700,7 @@ def test_a_fact_in_several_sections_carries_a_comma_delimited_qname_set() -> Non
 
 
 def test_the_gap_report_says_which_ambiguities_this_filing_raised() -> None:
-  """Two ambiguities depend on the filing: the duplicate label roles only
-  bite a filing that uses one of the four, and the language case only one
-  whose tags are not already lower case. The rest arise by construction."""
+  """Label roles and language case depend on what the filing carries."""
   model = _model()
   _, gaps = to_tavi_report(model)
   arises = {
@@ -757,6 +755,75 @@ def test_axis_domain_and_member_leave_the_concept_list() -> None:
     "name": "us-gaap:NorthAmerica",
     "domainClasses": ["us-gaap:SegmentDomain"],
   } in model["members"]
+
+
+def test_members_keep_their_domain_outside_a_cube() -> None:
+  model = _model()
+  definition = next(n for n in model.networks if n.kind == "definition")
+  _, _, domain, member = definition.arcs
+  nested = Arc(
+    from_qname=member.to_qname,
+    to_qname="us-gaap:Canada",
+    arcrole=member.arcrole,
+  )
+  for name in ("NorthAmerica", "Canada"):
+    qname = f"us-gaap:{name}"
+    model.concepts[qname] = Concept(
+      qname=qname, namespace=US_GAAP, name=name, is_domain_member=True
+    )
+
+  definition.arcs = [domain]
+  for role in (None, "http://example.com/role/SegmentMembers"):
+    domain.target_role = role
+    model.networks = [
+      definition,
+      Network(
+        role_uri=role or definition.role_uri, kind="definition", arcs=[member, nested]
+      ),
+    ]
+    document, _ = to_tavi_report(model)
+    report = document["xbrlModel"]
+    assert not report.get("domainNetworks")
+    assert report["members"] == [
+      {"name": "us-gaap:Canada", "domainClasses": ["us-gaap:SegmentDomain"]},
+      {"name": "us-gaap:NorthAmerica", "domainClasses": ["us-gaap:SegmentDomain"]},
+    ]
+
+
+def test_missing_domain_class_ambiguity() -> None:
+  def arises(model: XbrlModel) -> bool:
+    _, gaps = to_tavi_report(model)
+    entries = gaps.to_dict()["against_the_model"]["spec_ambiguities"]
+    return {a["id"]: a["arises"] for a in entries}["missing-domain-class"]
+
+  model = _model()
+  assert arises(model) is False
+
+  # The axis appears only on a context.
+  model.networks = []
+  model.concepts["us-gaap:SegmentAxis"] = Concept(
+    qname="us-gaap:SegmentAxis",
+    namespace=US_GAAP,
+    name="SegmentAxis",
+    is_dimension_item=True,
+  )
+  assert arises(model) is True
+
+  # A typed axis in a cube has no dimension-domain arc either.
+  model = _model()
+  definition = next(n for n in model.networks if n.kind == "definition")
+  definition.arcs = definition.arcs[:2]
+  assert arises(model) is True
+
+
+def test_member_with_facts_keeps_its_datatype() -> None:
+  model = _model()
+  model.concepts["us-gaap:Assets"].is_domain_member = True
+  document, _ = to_tavi_report(model)
+  report = document["xbrlModel"]
+  concepts = {c["name"]: c for c in report["concepts"]}
+  assert concepts["us-gaap:Assets"]["dataType"] == "xbrlr:monetary"
+  assert all(m["name"] != "us-gaap:Assets" for m in report["members"])
 
 
 def test_one_hypercube_in_two_roles_is_two_cubes() -> None:
