@@ -370,6 +370,9 @@ class TestSchema:
     assert (series.from_node, series.to_node) == ("Entity", "FactSet")
     assert {"ENTITY_HAS_FACT_SET", "FACT_DERIVED_FROM_FACT"} <= schema.ENRICHMENT_TABLES
     assert {"standardized", "corrected"} <= set(schema.FACTSET_TYPES)
+    assert schema.FISCAL_PERIODS == ("FY", "Q1", "Q2", "Q3", "Q4")
+    assert schema.FACT_BASES == ("stated", "placed", "derived", "difference")
+    assert schema.CHECK_STATUSES == ("holds", "reclassified", "fails", "given")
 
   def test_type_defaults_mirror_the_platform(self):
     assert schema.type_default(schema.STRING) == ""

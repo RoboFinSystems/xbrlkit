@@ -273,7 +273,8 @@ NODE_TABLES: tuple[NodeTable, ...] = (
       _p("content_type"),
       _p("has_dimensions", BOOLEAN),
       _p("dimension_count", INT64),
-      # A derived fact only (see the module docstring); empty on a filed one.
+      # A derived fact only (see the module docstring); empty on a filed one:
+      # a ``fiscal_year`` of 0 is one not set.
       # The filer's own year and period, which a calendar period cannot say:
       # the year, and ``FY`` or ``Q1`` to ``Q4``.
       _p("fiscal_year", INT32),
@@ -345,9 +346,17 @@ ENRICHMENT_TABLES: frozenset[str] = frozenset(
   }
 )
 
-# What a ``FactSet`` holds, as its ``factset_type``. The last two are a
-# platform's readings of a statement into a framework: the lines as filed, and
-# those lines with what a report got wrong corrected.
+# The values the columns for a derived fact take, for whoever writes them and
+# whoever filters on them to agree on. Vocabulary, not a constraint: the
+# columns are plain strings and nothing here checks a row against these.
+FISCAL_PERIODS: tuple[str, ...] = ("FY", "Q1", "Q2", "Q3", "Q4")
+FACT_BASES: tuple[str, ...] = ("stated", "placed", "derived", "difference")
+CHECK_STATUSES: tuple[str, ...] = ("holds", "reclassified", "fails", "given")
+
+# What a ``FactSet`` holds, as its ``factset_type``; vocabulary in the same
+# way. The last two are a platform's readings of a statement into a
+# framework: the lines as filed, and those lines with what a report got wrong
+# corrected.
 FACTSET_TYPES: tuple[str, ...] = (
   "report",
   "schedule",
@@ -395,9 +404,12 @@ def type_default(type_: str) -> object:
 
 __all__ = (
   "BOOLEAN",
+  "CHECK_STATUSES",
   "DOUBLE",
   "ENRICHMENT_TABLES",
   "FACTSET_TYPES",
+  "FACT_BASES",
+  "FISCAL_PERIODS",
   "INT32",
   "INT64",
   "NODE_TABLES",
