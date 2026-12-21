@@ -218,6 +218,10 @@ if __name__ == "__main__":
 What the platform adds *after* projection is not in the file: text blocks stay
 inline in `Fact.value`, and the enrichment columns and tables
 (`canonical_concept`, `canonical_type`, `FactSet`, `Classification`) are empty.
+So is everything a platform derives from the filed facts: no fact here hangs
+off `ENTITY_HAS_FACT_SET` or has a `FACT_DERIVED_FROM_FACT` edge, and the four
+`Fact` columns that describe a derived fact (`fiscal_year`, `fiscal_period`,
+`basis`, `check_status`) are empty on every row.
 The projection is checked row for row against the platform's own processor on
 the 26-filing corpus; the two explained differences are association ids (random
 on the platform, derived from the arc here) and exact duplicate arcs inside

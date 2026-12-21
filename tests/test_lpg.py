@@ -350,6 +350,30 @@ class TestSchema:
       in statements
     )
 
+  def test_a_derived_fact_has_a_way_back_and_says_what_it_is(self):
+    # Appended, never inserted: COPY FROM reads a table's columns by position.
+    assert schema.node_table("Fact").columns[-4:] == (
+      "fiscal_year",
+      "fiscal_period",
+      "basis",
+      "check_status",
+    )
+    assert schema.node_table("Fact").columns[9] == "dimension_count"
+    made_from = schema.rel_table("FACT_DERIVED_FROM_FACT")
+    assert (made_from.from_node, made_from.to_node) == ("Fact", "Fact")
+    assert made_from.columns == ("from", "to", "weight", "computation", "formula")
+    assert made_from.ddl() == (
+      "CREATE REL TABLE IF NOT EXISTS FACT_DERIVED_FROM_FACT(FROM Fact TO Fact,\n"
+      "        weight DOUBLE,\n        computation STRING,\n        formula STRING)"
+    )
+    series = schema.rel_table("ENTITY_HAS_FACT_SET")
+    assert (series.from_node, series.to_node) == ("Entity", "FactSet")
+    assert {"ENTITY_HAS_FACT_SET", "FACT_DERIVED_FROM_FACT"} <= schema.ENRICHMENT_TABLES
+    assert {"standardized", "corrected"} <= set(schema.FACTSET_TYPES)
+    assert schema.FISCAL_PERIODS == ("FY", "Q1", "Q2", "Q3", "Q4")
+    assert schema.FACT_BASES == ("stated", "placed", "derived", "difference")
+    assert schema.CHECK_STATUSES == ("holds", "reclassified", "fails", "given")
+
   def test_type_defaults_mirror_the_platform(self):
     assert schema.type_default(schema.STRING) == ""
     assert schema.type_default(schema.INT32) == 0
@@ -439,6 +463,9 @@ class TestProjection:
       revenue["numeric_value"] == 24575000000.0 and revenue["value"] == "24575000000"
     )
     assert revenue["has_dimensions"] is False and revenue["dimension_count"] == 0
+    # A fact the report states says nothing in the columns for a derived one.
+    assert (revenue["fiscal_year"], revenue["fiscal_period"]) == (0, "")
+    assert (revenue["basis"], revenue["check_status"]) == ("", "")
     text = facts[f"{REPORT_URI}#fact-ccc333"]
     assert text["value"] == "<p>Goodwill  note</p>"  # raw, not whitespace-processed
     assert text["fact_type"] == "Nonnumeric" and text["decimals"] is None
