@@ -10,6 +10,19 @@ positional — so every table is an ordered tuple and nothing here is sorted.
 Two tables (``FactSet``, ``Classification``) and their relationships are
 filled by the platform's enrichment, never by the projection; they are
 declared so the schema is whole and a query that names them parses.
+
+The same holds for what a platform derives from the facts a report states:
+facts standardized into a framework's own rows, and a filer's series of them
+across its reports. Those are ``Fact`` rows too, kept apart from filed ones in
+three ways. They hang off a ``FactSet`` (on the report they were read from, or
+on the filer by ``ENTITY_HAS_FACT_SET`` for a series that belongs to no one
+report) and never off ``REPORT_HAS_FACT``, so what a report states is counted
+as before. ``FACT_DERIVED_FROM_FACT`` leads from each to the facts it was made
+from, with the weight each entered at, and followed repeatedly ends at facts a
+report states. And four columns of ``Fact`` say what a derived fact is: the
+filer's fiscal year and period it stands for, how its value was arrived at
+(``basis``) and how it compares with the filer's own total where there is one
+(``check_status``). On a fact a report states all four are empty.
 """
 
 from __future__ import annotations
@@ -260,6 +273,20 @@ NODE_TABLES: tuple[NodeTable, ...] = (
       _p("content_type"),
       _p("has_dimensions", BOOLEAN),
       _p("dimension_count", INT64),
+      # A derived fact only (see the module docstring); empty on a filed one.
+      # The filer's own year and period, which a calendar period cannot say:
+      # the year, and ``FY`` or ``Q1`` to ``Q4``.
+      _p("fiscal_year", INT32),
+      _p("fiscal_period"),
+      # ``stated`` (a figure the filer states), ``placed`` (the filed lines
+      # read onto a row), ``derived`` (rows added up into a total the filer
+      # does not state) or ``difference`` (one span less a shorter one).
+      _p("basis"),
+      # For a total the filer states, how the rows beneath it compare:
+      # ``holds``, ``reclassified`` (they differ by lines the filer adds into
+      # another total), ``fails``, or ``given`` (stated with nothing under
+      # it to compare).
+      _p("check_status"),
     ),
   ),
   NodeTable(
@@ -291,6 +318,17 @@ REL_TABLES: tuple[RelTable, ...] = (
   RelTable("STRUCTURE_HAS_FACT_SET", "Structure", "FactSet"),
   RelTable("REPORT_HAS_FACT_SET", "Report", "FactSet"),
   RelTable("REPORT_USES_TAXONOMY", "Report", "Taxonomy"),
+  # A fact set that belongs to a filer and no one report: its series.
+  RelTable("ENTITY_HAS_FACT_SET", "Entity", "FactSet"),
+  # From a derived fact to each fact it was made from. ``weight`` is what the
+  # source entered at (1, or -1 for the span taken off a longer one);
+  # ``computation`` names how in words, ``formula`` where there is one.
+  RelTable(
+    "FACT_DERIVED_FROM_FACT",
+    "Fact",
+    "Fact",
+    (_p("weight", DOUBLE), _p("computation"), _p("formula")),
+  ),
 )
 
 # Tables the projection never writes rows into: the platform's enrichment does.
@@ -302,7 +340,22 @@ ENRICHMENT_TABLES: frozenset[str] = frozenset(
     "STRUCTURE_HAS_FACT_SET",
     "REPORT_HAS_FACT_SET",
     "ASSOCIATION_HAS_CLASSIFICATION",
+    "ENTITY_HAS_FACT_SET",
+    "FACT_DERIVED_FROM_FACT",
   }
+)
+
+# What a ``FactSet`` holds, as its ``factset_type``. The last two are a
+# platform's readings of a statement into a framework: the lines as filed, and
+# those lines with what a report got wrong corrected.
+FACTSET_TYPES: tuple[str, ...] = (
+  "report",
+  "schedule",
+  "custom",
+  "disclosure",
+  "metric",
+  "standardized",
+  "corrected",
 )
 
 _NODES_BY_NAME = {t.name: t for t in NODE_TABLES}
@@ -344,6 +397,7 @@ __all__ = (
   "BOOLEAN",
   "DOUBLE",
   "ENRICHMENT_TABLES",
+  "FACTSET_TYPES",
   "INT32",
   "INT64",
   "NODE_TABLES",
