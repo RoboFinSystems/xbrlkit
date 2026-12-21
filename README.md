@@ -4,7 +4,9 @@
 
 <!-- mcp-name: ai.robosystems/xbrlkit -->
 
-**The XBRL toolkit from [RoboSystems](https://github.com/RoboFinSystems/robosystems), the open-source knowledge graph for finance.** Read any XBRL financial report on your own machine: an SEC 10-K, a European ESEF filing, or a report that was never filed with anyone. No account, no database, nothing indexed.
+**The XBRL™ toolkit from [RoboSystems](https://github.com/RoboFinSystems/robosystems), the open-source knowledge graph for finance.** Read any XBRL financial report on your own machine: an SEC 10-K, a European ESEF filing, or a report that was never filed with anyone. No account, no database, nothing indexed.
+
+xbrlkit is an independent project, not affiliated with, or sponsored or endorsed by, XBRL International. See [Trademarks](#trademarks).
 
 It is a command line, a Python library and a local MCP server. Reports render in the [xbrlkit viewer](https://github.com/RoboFinSystems/xbrlkit-viewer) at [xbrlkit.com](https://xbrlkit.com).
 
@@ -381,6 +383,12 @@ SPARQL over a holon, `cypher.py` runs read-only Cypher over a built graph, and
 ## Support
 
 - [Issues](https://github.com/RoboFinSystems/xbrlkit/issues) · [Discussions](https://github.com/orgs/RoboFinSystems/discussions) · [Projects](https://github.com/orgs/RoboFinSystems/projects)
+
+## Trademarks
+
+XBRL™, iXBRL™ and xBRL-JSON™ are trademarks of XBRL International, Inc. All rights reserved. The XBRL™ standards are open and freely licensed by way of the XBRL International License Agreement.
+
+xbrlkit is an independent project of RFS LLC. It is not affiliated with, or sponsored or endorsed by, XBRL International.
 
 ## License
 
