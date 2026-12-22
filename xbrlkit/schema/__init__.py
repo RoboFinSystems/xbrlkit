@@ -168,8 +168,6 @@ NODE_TABLES: tuple[NodeTable, ...] = (
       _p("is_textblock", BOOLEAN),
       _p("substitution_group"),
       _p("item_type"),
-      _p("canonical_concept"),
-      _p("canonical_confidence", DOUBLE),
     ),
   ),
   NodeTable(
