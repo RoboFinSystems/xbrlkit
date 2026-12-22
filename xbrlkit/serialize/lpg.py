@@ -13,9 +13,8 @@ which is what lets a single-filing ``.lbdb`` stand in for the shared graph.
 
 Three things differ from the platform's pipeline by design, all of them
 enrichment rather than projection: text-block values stay inline (the
-platform externalizes them to a CDN and stores the URL), ``Element`` and
-``Structure`` carry no canonical concept or type (the platform's embedding
-pass assigns them), and ``FactSet`` / ``Classification`` are empty (the
+platform externalizes them to a CDN and stores the URL), ``Structure``
+carries no canonical type (the platform assigns it), and ``FactSet`` / ``Classification`` are empty (the
 platform's association classifier fills them).
 
 Association ids are the one place the platform is not deterministic (it

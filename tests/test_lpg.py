@@ -536,7 +536,7 @@ class TestProjection:
     assert revenue["type"] == "Monetary" and revenue["balance"] == "credit"
     assert revenue["substitution_group"] == "http://www.xbrl.org/2003/instance#item"
     assert revenue["item_type"] == "http://www.xbrl.org/2003/instance#monetaryItemType"
-    assert revenue["canonical_concept"] == "" and revenue["canonical_confidence"] == 0.0
+    assert "canonical_concept" not in revenue
     # only concepts the graph touches: facts, dimensions, and structures with a role type
     assert set(elements) == {
       "us-gaap:Revenues",
