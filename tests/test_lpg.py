@@ -411,7 +411,7 @@ class TestProjection:
     for name, rows in tables.relationships.items():
       for row in rows:
         assert tuple(row) == schema.rel_table(name).columns
-    assert not tables.nodes["FactSet"] and not tables.nodes["Classification"]
+    assert not tables.nodes["FactSet"]
 
   def test_entity_and_report(self, model):
     tables = to_graph_tables(model)
@@ -576,9 +576,8 @@ class TestProjection:
       "Statement",
       "Consolidated Statement of Income",
     )
-    assert (
-      structure["canonical_type"] == "" and structure["canonical_confidence"] == 0.0
-    )
+    assert structure["canonical_type"] == ""
+    assert "canonical_confidence" not in structure
     associations = {a["association_type"]: a for a in tables.nodes["Association"]}
     presentation = associations["Presentation"]
     assert (

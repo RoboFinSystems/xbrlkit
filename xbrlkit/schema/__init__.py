@@ -7,9 +7,9 @@ tables in its shared ``sec`` graph, so Cypher written against either runs on
 the other. Property order is load-bearing — LadybugDB's ``COPY FROM`` is
 positional — so every table is an ordered tuple and nothing here is sorted.
 
-Two tables (``FactSet``, ``Classification``) and their relationships are
-filled by the platform's enrichment, never by the projection; they are
-declared so the schema is whole and a query that names them parses.
+One table (``FactSet``) and its relationships are filled by the platform's
+enrichment, never by the projection; they are declared so the schema is whole
+and a query that names them parses.
 
 The same holds for what a platform derives from the facts a report states:
 facts standardized into a framework's own rows, and a filer's series of them
@@ -212,7 +212,6 @@ NODE_TABLES: tuple[NodeTable, ...] = (
       _p("type"),
       _p("name"),
       _p("canonical_type"),
-      _p("canonical_confidence", DOUBLE),
     ),
   ),
   NodeTable(
@@ -225,16 +224,6 @@ NODE_TABLES: tuple[NodeTable, ...] = (
       _p("weight", DOUBLE),
       _p("root"),
       _p("preferred_label"),
-    ),
-  ),
-  NodeTable(
-    "Classification",
-    (
-      _p("identifier"),
-      _p("category"),
-      _p("type"),
-      _p("source"),
-      _p("confidence", DOUBLE),
     ),
   ),
   NodeTable(
@@ -305,7 +294,6 @@ REL_TABLES: tuple[RelTable, ...] = (
   RelTable("STRUCTURE_HAS_ASSOCIATION", "Structure", "Association"),
   RelTable("ASSOCIATION_HAS_FROM_ELEMENT", "Association", "Element"),
   RelTable("ASSOCIATION_HAS_TO_ELEMENT", "Association", "Element"),
-  RelTable("ASSOCIATION_HAS_CLASSIFICATION", "Association", "Classification"),
   RelTable("ENTITY_HAS_REPORT", "Entity", "Report"),
   RelTable("REPORT_HAS_FACT", "Report", "Fact"),
   RelTable("FACT_HAS_ELEMENT", "Fact", "Element"),
@@ -334,11 +322,9 @@ REL_TABLES: tuple[RelTable, ...] = (
 ENRICHMENT_TABLES: frozenset[str] = frozenset(
   {
     "FactSet",
-    "Classification",
     "FACT_SET_CONTAINS_FACT",
     "STRUCTURE_HAS_FACT_SET",
     "REPORT_HAS_FACT_SET",
-    "ASSOCIATION_HAS_CLASSIFICATION",
     "ENTITY_HAS_FACT_SET",
     "FACT_DERIVED_FROM_FACT",
   }
