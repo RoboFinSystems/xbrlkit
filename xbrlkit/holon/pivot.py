@@ -9,8 +9,10 @@ them. A duration column shows a balance dated at its end, and a row presented
 with a ``periodStart`` label shows the balance dated the day before its start.
 A date gets a column of its own only when a fact on it is shown nowhere else.
 
-Nothing is capped here. A writer that has to bound a table does so itself and
-says what it left out.
+No table is capped here. A writer that has to bound one does so itself and says
+what it left out. The walk has one ceiling of its own: a row is a path through
+the presentation tree, so a tree whose lines share children has more rows than
+lines, and a report is walked for ``MAX_WALKED_ROWS`` rows and no further.
 """
 
 from __future__ import annotations
@@ -31,6 +33,14 @@ SPARSE_PERIOD_SHARE = 0.2
 SPARSE_PERIOD_FLOOR = 2
 SPARSE_PERIOD_MIN_FULLEST = 5
 MAX_DEPTH = 14
+# The largest filings present a few tens of thousands of rows across all their
+# sections.
+MAX_WALKED_ROWS = 250_000
+
+
+class PivotTooLargeError(ValueError):
+  """The report's presentation trees hold more rows than a pivot walks."""
+
 
 Binding = Literal["start", "end"]
 DimsKey = tuple[tuple[str, str], ...]
@@ -143,12 +153,18 @@ def pivot_sections(
 
   periods = {p.id: p for p in model.periods}
   sections: list[PivotSection] = []
+  walked = [0]
   for block in blocks:
     facts = membership.get(block.role_uri, [])
     if facts:
       sections.append(
         pivot_section(
-          model, block, facts, periods, drop_sparse_periods=drop_sparse_periods
+          model,
+          block,
+          facts,
+          periods,
+          drop_sparse_periods=drop_sparse_periods,
+          walked=walked,
         )
       )
   return sections
@@ -161,8 +177,12 @@ def pivot_section(
   periods: dict[str, Period] | None = None,
   *,
   drop_sparse_periods: bool = True,
+  walked: list[int] | None = None,
 ) -> PivotSection:
   """One section's facts laid out on its presentation tree.
+
+  ``walked`` is the count of rows walked so far, kept by a caller that lays
+  out every section of a report so the ceiling is the report's.
 
   With ``drop_sparse_periods`` a period that only a stray fact or two is
   dated on gets no column; ``PivotSection.shown`` then falls short of
@@ -209,7 +229,7 @@ def pivot_section(
       dropped_ends = {c.end for c in durations if not dense(c)}
       durations = [c for c in durations if dense(c)]
       instants = [c for c in instants if dense(c) and c.end not in dropped_ends]
-  skeleton = _walk(model, block, series)
+  skeleton = _walk(model, block, series, [0] if walked is None else walked)
   placed: set[str] = set()
 
   def place(
@@ -355,6 +375,7 @@ def _walk(
   model: XbrlModel,
   block: InformationBlock,
   series: dict[str, dict[DimsKey, dict[str, XbrlFact]]],
+  walked: list[int],
 ) -> list[PivotRow]:
   """The presentation trees in order: a row per heading and per concept with a fact."""
   children: dict[str, list[Arc]] = defaultdict(list)
@@ -384,6 +405,12 @@ def _walk(
   rows: list[PivotRow] = []
 
   def visit(qname: str, depth: int, role: str | None, trail: tuple[str, ...]) -> None:
+    walked[0] += 1
+    if walked[0] > MAX_WALKED_ROWS:
+      raise PivotTooLargeError(
+        f"the report presents more than {MAX_WALKED_ROWS} rows: its presentation "
+        "trees list the same lines under many parents"
+      )
     concept = model.concepts.get(qname)
     reported = qname in series
     structural = not reported and (

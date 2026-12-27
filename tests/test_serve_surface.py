@@ -40,6 +40,7 @@ DECLARED: dict[str, str] = {
   "TextSection": "class",
   "ToolError": "class",  # RoboSystems
   "MAX_BLOCK_ROWS": "int",  # RoboSystems
+  "MAX_PAGE_OFFSET": "int",  # RoboSystems
   "MAX_BLOCK_MEMBERS_CAP": "int",  # RoboSystems
   "build_server": "callable",
   "build_text": "callable",

@@ -21,7 +21,22 @@ import pytest
 from tests.test_holon_databook import _book_model
 from tests.test_holon_validate import ROLE, _concept
 from xbrlkit.cli import main
-from xbrlkit.holon.pivot import PivotSection, pivot_sections
+from xbrlkit.author import (
+  ConceptRow,
+  EntityRow,
+  FactRow,
+  LineRow,
+  ReportRows,
+  SectionRow,
+  build_report,
+)
+from xbrlkit.holon.databook import databook_from_holon
+from xbrlkit.holon.pivot import (
+  MAX_WALKED_ROWS,
+  PivotSection,
+  PivotTooLargeError,
+  pivot_sections,
+)
 from xbrlkit.holon.workbook import (
   CONTENTS_SHEET,
   OMITTED_CONTENT,
@@ -519,3 +534,56 @@ def test_the_unit_column_prints_the_units_own_name_whatever_its_prefix() -> None
     == "USD/shares"
   )
   assert _unit_label(Unit(id="usd", measure="iso4217:USD")) == "USD"
+
+
+def _layered(width: int, levels: int) -> XbrlModel:
+  """One section whose every line is a child of every line a level up."""
+  names = [[f"co:L{i}N{j}" for j in range(width)] for i in range(levels)]
+  lines = [LineRow(concept=q) for q in names[0]]
+  for up, down in zip(names, names[1:], strict=False):
+    for parent in up:
+      lines += [LineRow(concept=q, parent=parent) for q in down]
+  return build_report(
+    ReportRows(
+      report_id="layered",
+      entity=EntityRow(identifier="layered", name="Layered Example"),
+      reporting_style="authored-package",
+      period_end=date(2026, 12, 31),
+      form="Annual report",
+      namespaces={"co": "https://example.com/layered"},
+      concepts=[
+        ConceptRow(qname=q, label=q[3:], period_type="duration")
+        for row in names
+        for q in row
+      ]
+      + [ConceptRow(qname="co:Head", label="Note", abstract=True)],
+      sections=[
+        SectionRow(name="Note", block_type="disclosure", head="co:Head", lines=lines)
+      ],
+      facts=[
+        FactRow(
+          concept=names[0][0],
+          value=1,
+          start=date(2026, 1, 1),
+          end=date(2026, 12, 31),
+          unit="EUR",
+          decimals=0,
+          source="report.pdf#page=1",
+        )
+      ],
+    )
+  )
+
+
+def test_a_tree_whose_lines_share_children_is_walked_to_a_ceiling() -> None:
+  # A row is a path through the tree. Two wide and ten deep is two thousand
+  # paths, and is laid out; four wide and fifteen deep is a billion.
+  (section,) = pivot_sections(_layered(2, 10))
+  assert section.rows
+  absurd = _layered(4, 15)
+  with pytest.raises(PivotTooLargeError, match=f"more than {MAX_WALKED_ROWS} rows"):
+    pivot_sections(absurd)
+  with pytest.raises(PivotTooLargeError):
+    databook_from_holon(to_holon(absurd))
+  with pytest.raises(PivotTooLargeError):
+    workbook_from_holon(to_holon(absurd))
