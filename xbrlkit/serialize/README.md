@@ -227,6 +227,19 @@ the 26-filing corpus; the two explained differences are association ids (random
 on the platform, derived from the arc here) and exact duplicate arcs inside
 Arelle's aggregate `XBRL-dimensions` network, which the derived ids collapse.
 
+### A filer outside EDGAR
+
+The platform's rules are EDGAR's, and two of them do not hold for a report from
+anywhere else, an ESEF annual report above all:
+
+- **The entity** is named under its own scheme. An SEC filer's is the CIK, and
+  its row is unchanged. A filer identified by an LEI gets the LEI scheme in
+  `scheme` and `uri`, the identifier in `lei`, and no `cik`.
+- **Structures** are named under the filer's own namespace, which the parse
+  finds beside an EDGAR report and, for a report package, in the schema the
+  package ships outside `reports/`. A report with no schema of its own keeps
+  its networks: each structure is then named by its role URI.
+
 ### From a model read back from Tavi or a holon
 
 That identity holds for a model parsed by Arelle. A model read back from its

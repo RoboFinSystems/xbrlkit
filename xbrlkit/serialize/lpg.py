@@ -61,6 +61,7 @@ XBRL_GRAPH_PROCESSOR_VERSION = "1.0.0"
 
 ISO_8601_URI = "http://www.w3.org/2001/XMLSchema#dateTime"
 CIK_SCHEME = "http://www.sec.gov/CIK"
+LEI_SCHEME = "http://standards.iso.org/iso/17442"
 PARENT_CHILD = "http://www.xbrl.org/2003/arcrole/parent-child"
 SUMMATION_ITEM = "http://www.xbrl.org/2003/arcrole/summation-item"
 # Calculations 1.1 declares the same roll-ups under a newer arcrole.
@@ -173,13 +174,17 @@ class _Projection:
 
   def _entity(self) -> None:
     entity = self.model.entity
-    uri = f"{CIK_SCHEME}#{self.cik}"
+    # The filer is named under its own scheme. An SEC filer's is the CIK; a
+    # filer outside EDGAR has no CIK at all, and its identifier (an LEI for
+    # an ESEF report) is not written as one.
+    scheme = entity.scheme or CIK_SCHEME
+    uri = f"{scheme}#{self.cik}"
     self.entity_id = graph_id("entity", uri)
     values: Row = {
       "identifier": self.entity_id,
       "uri": uri,
-      "scheme": CIK_SCHEME,
-      "cik": self.cik,
+      "scheme": scheme,
+      "cik": self.cik if scheme == CIK_SCHEME else None,
       "ticker": entity.ticker,
       "name": entity.name,
       "legal_name": entity.legal_name or entity.name,
@@ -204,6 +209,8 @@ class _Projection:
       values["exchange"] = entity.exchange
     if entity.phone:
       values["phone"] = entity.phone
+    if scheme == LEI_SCHEME:
+      values["lei"] = self.cik
     self._node("Entity", **values)
     self._entities.add(uri)
 
@@ -316,9 +323,10 @@ class _Projection:
   # ---- structures and associations ------------------------------------------
 
   def _structures(self) -> None:
+    # A structure is named under the filer's own namespace. A report with no
+    # extension taxonomy (or one the parse could not tell apart) still has its
+    # networks: each is then named by its role URI, which is already unique.
     namespace = self.model.filing.extension_namespace
-    if not namespace:
-      return
     # A model read back from Tavi or a holon carries no role ids at all; the role
     # URI's last segment is the id for nearly every role. An Arelle parse keeps
     # skipping the networks it gave no id.
@@ -331,7 +339,7 @@ class _Projection:
 
     for role_uri, networks in by_role.items():
       role_id = networks[0].role_id or role_uri.rstrip("/").rsplit("/", 1)[-1]
-      structure_uri = f"{namespace}#{role_id}"
+      structure_uri = f"{namespace}#{role_id}" if namespace else role_uri
       structure_id = graph_id(
         "structure", f"structure:{self.accession}#{structure_uri}"
       )

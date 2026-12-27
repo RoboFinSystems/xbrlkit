@@ -1086,3 +1086,60 @@ class TestReadBackModels:
       ]
       assert ids[0] and ids[0] <= ids[1], kind
     assert len(back.nodes["Fact"]) == len(parsed.nodes["Fact"])
+
+
+LEI_SCHEME = "http://standards.iso.org/iso/17442"
+LEI = "529900ABCDEFGHIJKL12"
+
+
+def _outside_edgar(model: XbrlModel) -> XbrlModel:
+  """The fixture as a filer outside EDGAR reports: named by its LEI."""
+  other = model.model_copy(deep=True)
+  other.entity.cik = LEI
+  other.entity.scheme = LEI_SCHEME
+  other.entity.ticker = None
+  for fact in other.facts:
+    if fact.entity_identifier == "0000066740":
+      fact.entity_cik = LEI
+      fact.entity_identifier = LEI
+      fact.entity_scheme = LEI_SCHEME
+  return other
+
+
+@pytest.mark.unit
+def test_a_filer_outside_edgar_is_named_by_its_own_scheme(model):
+  """An LEI is not a CIK: the entity keeps its scheme, and `cik` stays empty."""
+  tables = to_graph_tables(_outside_edgar(model))
+  filer = next(e for e in tables.nodes["Entity"] if e["is_parent"])
+  assert filer["uri"] == f"{LEI_SCHEME}#{LEI}"
+  assert filer["identifier"] == graph_id("entity", f"{LEI_SCHEME}#{LEI}")
+  assert filer["scheme"] == LEI_SCHEME
+  assert filer["cik"] is None and filer["lei"] == LEI
+  # The filer's own facts still land on the filer, not on a subsidiary row.
+  own = [
+    r for r in tables.relationships["FACT_HAS_ENTITY"] if r["to"] == filer["identifier"]
+  ]
+  assert own
+
+
+@pytest.mark.unit
+def test_an_sec_filer_carries_no_lei(model):
+  (filer,) = [e for e in to_graph_tables(model).nodes["Entity"] if e["is_parent"]]
+  assert filer["scheme"] == "http://www.sec.gov/CIK" and filer["lei"] == ""
+
+
+@pytest.mark.unit
+def test_structures_survive_a_filing_with_no_extension_namespace(model):
+  """A report that ships no taxonomy of its own still has its networks; each
+  structure is then named by its role URI rather than dropped."""
+  bare = model.model_copy(deep=True)
+  bare.filing.extension_namespace = None
+  with_namespace = to_graph_tables(model)
+  tables = to_graph_tables(bare)
+  (structure,) = tables.nodes["Structure"]
+  assert structure["uri"] == structure["network_uri"]
+  assert structure["identifier"] == graph_id(
+    "structure", f"structure:0000066740-25-000006#{structure['network_uri']}"
+  )
+  assert len(tables.nodes["Association"]) == len(with_namespace.nodes["Association"])
+  assert tables.relationships["STRUCTURE_HAS_ASSOCIATION"]
