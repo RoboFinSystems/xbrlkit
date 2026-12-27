@@ -916,3 +916,189 @@ def test_the_latest_filing_is_not_one_whose_period_has_not_ended() -> None:
   # Every period in the future is still an answer, not an error.
   client.entity_filings = lambda lei, limit=25: rows[:1]  # type: ignore[method-assign]
   assert client.latest_filing("x", today=date(2026, 9, 7)).fxo_id == "a"
+
+
+def _index_row(n: int, added: str, **attributes: object) -> dict:
+  return {
+    "type": "filing",
+    "id": str(n),
+    "attributes": {"fxo_id": f"filing-{n}", "date_added": added, **attributes},
+  }
+
+
+def test_the_index_payload_carries_the_index_s_own_record() -> None:
+  from xbrlkit.filings_org.client import _records
+
+  (row,) = _records(
+    {
+      "data": [
+        _index_row(
+          28181,
+          "2026-12-17 19:12:08.871703",
+          published="2026-12-17 17:06:00",
+          processed="2026-12-17 19:36:34.351733",
+          sha256="c1d4",
+          warning_count=2,
+        )
+      ]
+    }
+  )
+  assert row.index_id == "28181" and row.sha256 == "c1d4" and row.warning_count == 2
+  assert row.published.startswith("2026-12-17") and row.processed
+  # The index does not know every filing's publication date.
+  (bare,) = _records({"data": [_index_row(1, "2026-04-07 12:01:28", published=None)]})
+  assert bare.published == ""
+
+
+def test_the_whole_index_is_walked_a_page_at_a_time() -> None:
+  from xbrlkit.filings_org.client import FilingsOrgClient
+
+  pages = {
+    "/api/filings": {
+      "data": [_index_row(4, "2026-12-04"), _index_row(3, "2026-12-03")],
+      "links": {"next": "https://filings.example/api/filings?page%5Bnumber%5D=2"},
+    },
+    "https://filings.example/api/filings?page%5Bnumber%5D=2": {
+      "data": [_index_row(2, "2026-12-02"), _index_row(1, "2026-12-01")],
+      "links": {},
+    },
+  }
+  asked: list[tuple[str, dict[str, str]]] = []
+
+  def fake_get(path: str, **query: str) -> dict:
+    asked.append((path, query))
+    return pages[path]
+
+  client = FilingsOrgClient.__new__(FilingsOrgClient)
+  client._get = fake_get  # type: ignore[method-assign]
+
+  assert [f.fxo_id for f in client.iter_filings(country="fr", page_size=2)] == [
+    "filing-4",
+    "filing-3",
+    "filing-2",
+    "filing-1",
+  ]
+  first, second = asked
+  assert first[1] == {
+    "page[size]": "2",
+    "include": "entity",
+    "sort": "-date_added",
+    "filter[country]": "FR",
+  }
+  # The next page is the index's own link, followed as given.
+  assert second == ("https://filings.example/api/filings?page%5Bnumber%5D=2", {})
+
+  # A second pass stops at the newest filing already held, and asks for no
+  # page past it.
+  asked.clear()
+  assert [f.fxo_id for f in client.iter_filings(added_since="2026-12-03")] == [
+    "filing-4"
+  ]
+  assert len(asked) == 1
+
+
+def test_a_package_that_does_not_match_the_index_s_checksum_is_refused(
+  tmp_path: Path,
+) -> None:
+  import hashlib
+  from types import SimpleNamespace
+
+  from xbrlkit.filings_org.client import FilingRecord
+  from xbrlkit.filings_org.download import download_filing
+
+  body = b"a report package"
+
+  client = SimpleNamespace(
+    config=SimpleNamespace(filings_base_url="https://filings.example", headers={}),
+    _request=lambda url, headers, timeout=0: SimpleNamespace(content=body),
+  )
+  good = FilingRecord(
+    fxo_id="x", package_url="/x/pkg.zip", sha256=hashlib.sha256(body).hexdigest()
+  )
+  assert download_filing(client, good, tmp_path).read_bytes() == body  # type: ignore[arg-type]
+
+  bad = FilingRecord(fxo_id="y", package_url="/y/pkg.zip", sha256="0" * 64)
+  with pytest.raises(ValueError, match="SHA-256"):
+    download_filing(client, bad, tmp_path / "bad")  # type: ignore[arg-type]
+  assert not (tmp_path / "bad").exists()
+
+  # An index entry with no checksum downloads as before.
+  unknown = FilingRecord(fxo_id="z", package_url="/z/pkg.zip")
+  assert download_filing(client, unknown, tmp_path / "z").exists()  # type: ignore[arg-type]
+
+
+def test_an_identifier_longer_than_a_cik_is_never_padded() -> None:
+  """An LEI can be all digits; ten digits at most is a CIK."""
+  from xbrlkit.parse.to_model import _normalize_cik as parse_normalize
+  from xbrlkit.serialize.lpg import _normalize_cik as graph_normalize
+
+  lei = "00979000000000000217"
+  for normalize in (parse_normalize, graph_normalize):
+    assert normalize(lei) == lei
+    assert normalize("320193") == "0000320193"
+    assert normalize("0000320193") == "0000320193"
+
+
+def _index_client(responses: list, monkeypatch: pytest.MonkeyPatch):
+  from types import SimpleNamespace
+
+  from xbrlkit.filings_org import client as index
+
+  monkeypatch.setattr(index.time, "sleep", lambda seconds: None)
+  calls: list[str] = []
+
+  def get(url: str, **kwargs: object):
+    calls.append(url)
+    answer = responses[len(calls) - 1]
+    if isinstance(answer, Exception):
+      raise answer
+    return answer
+
+  client = index.FilingsOrgClient.__new__(index.FilingsOrgClient)
+  client.config = SimpleNamespace(  # type: ignore[assignment]
+    filings_base_url="https://filings.example", headers={}, request_timeout=30
+  )
+  client._min_interval = 0.0
+  client._last_request = 0.0
+  client._session = SimpleNamespace(get=get)  # type: ignore[assignment]
+  return client, calls
+
+
+class _IndexResponse:
+  def __init__(self, status: int, body: dict | None = None) -> None:
+    self.status_code = status
+    self._body = body or {}
+
+  def raise_for_status(self) -> None:
+    if self.status_code >= 400:
+      import requests
+
+      raise requests.HTTPError(f"HTTP {self.status_code}")
+
+  def json(self) -> dict:
+    return self._body
+
+
+def test_a_slow_index_is_asked_again_before_its_failure_is_the_answer(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  import requests
+
+  client, calls = _index_client(
+    [requests.ReadTimeout("slow"), _IndexResponse(503), _IndexResponse(200, {"ok": 1})],
+    monkeypatch,
+  )
+  assert client._get("/api/filings") == {"ok": 1}
+  assert len(calls) == 3
+
+  # It gives up after the last try, with the failure it met.
+  client, calls = _index_client([requests.ConnectionError("down")] * 4, monkeypatch)
+  with pytest.raises(requests.ConnectionError):
+    client._get("/api/filings")
+  assert len(calls) == 4
+
+  # A refusal is an answer: it is not asked twice.
+  client, calls = _index_client([_IndexResponse(404)], monkeypatch)
+  with pytest.raises(requests.HTTPError):
+    client._get("/api/entities/NOPE")
+  assert len(calls) == 1

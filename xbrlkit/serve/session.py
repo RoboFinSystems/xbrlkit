@@ -1065,13 +1065,20 @@ class FilingSession:
         record.country or "its regime",
       )
     package_dir = self._tmp / record.fxo_id
-    archive = download_filing(client, record, package_dir)
+    try:
+      archive = download_filing(client, record, package_dir)
+    except ValueError as exc:  # the package does not match the index's checksum
+      raise SourceError(str(exc)) from exc
     loaded = self._load_local(archive, source)
     loaded.id = record.fxo_id
     filing, entity = loaded.model.filing, loaded.model.entity
     filing.accession = filing.accession or record.fxo_id
     if record.period_end and filing.report_date is None:
       filing.report_date = _parse_iso_date(record.period_end)
+    # When the index knows the day the report was published, that is its
+    # filing date; it does not know it for every filing.
+    if record.published and filing.filing_date is None:
+      filing.filing_date = _parse_iso_date(record.published[:10])
     if record.entity:
       entity.name = entity.name or record.entity.name
       entity.legal_name = entity.legal_name or record.entity.name

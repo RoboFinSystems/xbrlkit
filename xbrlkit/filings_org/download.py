@@ -9,6 +9,7 @@ their taxonomy over the network or not at all.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from xbrlkit.config import CONFIG, Config
@@ -37,10 +38,17 @@ def download_filing(
     raise FileNotFoundError(
       f"{record.fxo_id} has neither a package nor a report in the index"
     )
-  resp = client._session.get(
-    url, headers=client.config.headers, timeout=max(client.config.request_timeout, 300)
-  )
-  resp.raise_for_status()
+  resp = client._request(url, dict(client.config.headers), timeout=300)
+  # The index publishes the package's SHA-256. A download that does not match
+  # is a truncated or substituted file, and loading it would only fail later
+  # and less clearly.
+  if record.sha256 and record.package_url:
+    digest = hashlib.sha256(resp.content).hexdigest()
+    if digest != record.sha256.lower():
+      raise ValueError(
+        f"{record.fxo_id}: the downloaded package's SHA-256 is {digest}, "
+        f"and the index records {record.sha256}"
+      )
   dest_dir.mkdir(parents=True, exist_ok=True)
   target = dest_dir / Path(url.split("?", 1)[0]).name
   target.write_bytes(resp.content)
