@@ -124,6 +124,30 @@ member no fact uses is never marked.
 The holon's `elementType`, the LPG `Element.is_domain_member` and ClawDog's
 `lg:isDomainMember` all come from this flag.
 
+### Which networks a filing has
+
+A network relates concepts. Two things in a filing's taxonomy look like
+networks to Arelle and are not read as the filing's:
+
+- **The formula linkbase.** Its arcs tie an assertion to its variables and
+  filters, which are linkbase resources and not concepts. They are never part
+  of a network. The ESEF taxonomy brings about five thousand of them into
+  every filing made under it.
+- **A table no fact can be reported against.** A role that ties line items to
+  a hypercube whose dimensions have no domain admits no member: it exists to
+  forbid dimensions on those line items. ESEF declares two (*Prevents default
+  use of line items…*, for segment and for scenario), about fifteen thousand
+  arcs between them and most of the IFRS concepts. Such a role is left out
+  when the filing wrote none of its arcs and it has no presentation or
+  calculation network. `Config.validation_networks` (or
+  `XBRLKIT_VALIDATION_NETWORKS=1`) keeps it.
+
+What stays is everything the filing wrote, and every network of the standard
+taxonomy a fact could sit in: the SEC's own disclosure tables, whose
+dimensions have members, are kept. Concepts only the left-out networks mention
+are not registered, so an ESEF filing's model holds the few hundred concepts
+it uses and not the four thousand its taxonomy defines.
+
 ### Members the taxonomy never declares
 
 Some filings name explicit members their taxonomy has no concept for:
