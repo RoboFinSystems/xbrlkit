@@ -2035,7 +2035,9 @@ def _arelle_returns(
   state = LoadState(unresolved=list(unresolved))
   monkeypatch.setattr(parse, "load_model", lambda source, **kwargs: mx)
   monkeypatch.setattr(parse, "load_state", lambda cntlr: state)
-  monkeypatch.setattr(parse, "to_xbrl_model", lambda mx, filing, entity=None: model)
+  monkeypatch.setattr(
+    parse, "to_xbrl_model", lambda mx, filing, entity=None, **options: model
+  )
   monkeypatch.setattr(parse, "close", lambda cntlr: None)
   monkeypatch.setattr(
     session_module, "_filing_meta_from_instance", lambda *a: _model().filing

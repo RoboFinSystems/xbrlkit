@@ -92,6 +92,15 @@ class Config:
       os.environ.get("XBRLKIT_TAXONOMY_FETCH", "").lower() in ("1", "true", "yes")
     )
   )
+  # Keep the networks a standard taxonomy declares only to forbid something
+  # (ESEF's two that rule dimensions out on every line item). They are the
+  # same in every filing made under the taxonomy and lay out nothing of the
+  # report, so a load leaves them out; a validator may want them back.
+  validation_networks: bool = field(
+    default_factory=lambda: (
+      os.environ.get("XBRLKIT_VALIDATION_NETWORKS", "").lower() in ("1", "true", "yes")
+    )
+  )
   # Where a filing's published representations live — the RoboSystems public
   # data CDN, which writes every processed SEC filing as a holon, a Tavi model
   # and the document as filed, under ``{year}/{cik}/{accession}/``, with a

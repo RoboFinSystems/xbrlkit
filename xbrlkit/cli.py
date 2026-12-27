@@ -180,7 +180,12 @@ def _build_one(
     try:
       resolved.check(mx)
       filing = filing_meta(client.config.sec_base_url, cik, accession, ref, target.name)
-      model = to_xbrl_model(mx, filing, entity=entity_identity(info))
+      model = to_xbrl_model(
+        mx,
+        filing,
+        entity=entity_identity(info),
+        validation_networks=client.config.validation_networks,
+      )
     finally:
       close(mx.modelManager.cntlr)
   _write_outputs(model, out_path, fmt, named)

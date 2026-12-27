@@ -1357,7 +1357,12 @@ class FilingSession:
         undefined = _undefined_facts(mx)
         if filing is None:
           filing = _filing_meta_from_instance(mx, target, accession)
-        model = to_xbrl_model(mx, filing, entity=entity)
+        model = to_xbrl_model(
+          mx,
+          filing,
+          entity=entity,
+          validation_networks=self.config.validation_networks,
+        )
       finally:
         close(mx.modelManager.cntlr)
     if packages and not model.facts and undefined:

@@ -105,6 +105,7 @@ def to_xbrl_model(
   entity_ein: str | None = None,
   entity_ticker: str | None = None,
   entity: EntityIdentity | None = None,
+  validation_networks: bool = False,
 ) -> XbrlModel:
   """Convert a loaded ``ModelXbrl`` into the neutral single-filing model.
 
@@ -113,6 +114,9 @@ def to_xbrl_model(
   available so the reporting entity is fully identified. ``entity`` carries
   the whole header at once (its ``cik`` and ``scheme`` are replaced by what
   the instance says) and wins over the three keyword fields.
+
+  ``validation_networks`` keeps the standard taxonomy's prohibition-only
+  networks, which :func:`_make_networks` otherwise leaves out.
   """
   report_uri = filing.accession
   main_cik = _normalize_cik(filing.cik)
@@ -251,7 +255,7 @@ def to_xbrl_model(
 
   # Networks last: their arc endpoints (abstract headers, subtotals, hypercube
   # wiring) complete the concept coverage and add their namespaces.
-  networks = _make_networks(mx, concepts, namespaces)
+  networks = _make_networks(mx, concepts, namespaces, validation_networks)
   _mark_domain_members(concepts, facts, networks)
 
   updated_filing = filing.model_copy(
@@ -1073,18 +1077,107 @@ def _register_undeclared_member(
     namespaces.add(namespace)
 
 
+def _is_concept(obj: Any) -> bool:
+  """Whether an arc endpoint is a concept, as opposed to a linkbase resource
+  (a formula's assertion, a variable, a filter)."""
+  from arelle.ModelDtsObject import ModelConcept
+
+  return isinstance(obj, ModelConcept)
+
+
+def _shipped_with_filing(mx: ModelXbrl) -> Any:
+  """A test for whether a document is one the filing shipped, as opposed to a
+  standard taxonomy's fetched by URL. Says yes to everything when the filing's
+  own location is unknown, so nothing is ever taken for the taxonomy's on a
+  guess."""
+  filing_dir = _posix(getattr(getattr(mx, "modelDocument", None), "filepathdir", None))
+  if not filing_dir:
+    return lambda doc: True
+  package = _report_package_root(filing_dir)
+  marker = f"/{package}/" if package else None
+
+  def shipped(doc: Any) -> bool:
+    path = _posix(getattr(doc, "filepath", None))
+    if not path:
+      return False
+    if path.rsplit("/", 1)[0] == filing_dir:
+      return True
+    return marker is not None and marker in path
+
+  return shipped
+
+
+@dataclass
+class _RoleTables:
+  """What one role's dimensional arcs declare, gathered to tell a table that
+  can hold a fact from one that cannot."""
+
+  kinds: set[str] = field(default_factory=set)
+  has_table: bool = False  # a line item is tied to a hypercube
+  dimensions: set[str] = field(default_factory=set)
+  # Dimensions a fact could use: one with a domain here, one whose domain is
+  # declared in another role, or a typed one, which needs no domain.
+  usable: set[str] = field(default_factory=set)
+  is_the_filings: bool = False  # the filing wrote at least one of its arcs
+
+  @property
+  def only_prohibits(self) -> bool:
+    """Whether the role's networks say only what may *not* be reported.
+
+    A hypercube whose dimensions have no domain admits no member, so no fact
+    can be reported against it: tying line items to one is a way of forbidding
+    dimensions on them. A role that declares only such tables, and no
+    presentation or calculation network, lays out nothing of the report. It
+    is a validation rule written as a network.
+    """
+    return (
+      self.kinds == {"definition"}
+      and self.has_table
+      and bool(self.dimensions)
+      and not self.usable
+    )
+
+  def note(self, arcrole: str, relationship: Any) -> None:
+    if arcrole in (XbrlConst.all, XbrlConst.notAll):
+      self.has_table = True
+    elif arcrole == XbrlConst.hypercubeDimension:
+      dimension = relationship.toModelObject
+      name = str(dimension.qname)
+      self.dimensions.add(name)
+      if getattr(relationship, "targetRole", None) or getattr(
+        dimension, "isTypedDimension", False
+      ):
+        self.usable.add(name)
+    elif arcrole == XbrlConst.dimensionDomain:
+      self.usable.add(str(relationship.fromModelObject.qname))
+
+
 def _make_networks(
   mx: ModelXbrl,
   concepts: dict[str, Concept],
   namespaces: set[str],
+  validation_networks: bool = False,
 ) -> list[Network]:
   """Enumerate presentation/calculation/definition networks from base sets.
 
   Registers every arc endpoint as a :class:`Concept` (completing DTS coverage
   for abstract headers, subtotals, and dimensional wiring) and stamps each arc
   with its specific ``arcrole`` so definition networks stay distinguishable.
+
+  A network relates concepts. An arc whose end is a linkbase resource belongs
+  to the formula linkbase (an assertion and its variables and filters), which
+  no reader of a report walks, and is never part of a network here.
+
+  A role that only prohibits (:attr:`_RoleTables.only_prohibits`) and that the
+  filing did not write a single arc of is the standard taxonomy's own
+  validation rule, the same in every filing made under it; ESEF's two, which
+  forbid dimensions on every line item unless a table allows them, are some
+  fifteen thousand arcs and most of the taxonomy's concepts. It is left out
+  unless ``validation_networks`` asks for it.
   """
-  networks: list[Network] = []
+  shipped = _shipped_with_filing(mx)
+  found: list[tuple[str, str, NetworkKind, Any, list[Any]]] = []
+  roles: dict[str, _RoleTables] = {}
   seen: set[tuple[str, str]] = set()
 
   for base_set_key in mx.baseSets.keys():
@@ -1106,14 +1199,35 @@ def _make_networks(
     if rels is None:
       continue
 
-    roots = set(rels.rootConcepts or [])
-    is_calc = kind == "calculation"
-    arcs: list[Arc] = []
+    kept = []
+    role = roles.setdefault(role_uri, _RoleTables())
     for r in rels.modelRelationships:
       frm = r.fromModelObject
       to = r.toModelObject
       if frm is None or to is None or frm.qname is None or to.qname is None:
         continue
+      if not (_is_concept(frm) and _is_concept(to)):
+        continue
+      kept.append(r)
+      role.note(arcrole, r)
+      if not role.is_the_filings and shipped(getattr(r, "modelDocument", None)):
+        role.is_the_filings = True
+    if not kept:
+      continue
+    role.kinds.add(kind)
+    found.append((arcrole, role_uri, kind, rels, kept))
+
+  networks: list[Network] = []
+  for arcrole, role_uri, kind, rels, kept in found:
+    role = roles[role_uri]
+    if not validation_networks and not role.is_the_filings and role.only_prohibits:
+      continue
+    roots = set(rels.rootConcepts or [])
+    is_calc = kind == "calculation"
+    arcs: list[Arc] = []
+    for r in kept:
+      frm = r.fromModelObject
+      to = r.toModelObject
       _ensure_concept(mx, concepts, namespaces, frm)
       _ensure_concept(mx, concepts, namespaces, to)
       weight = r.weight if is_calc else None
@@ -1129,9 +1243,6 @@ def _make_networks(
           target_role=getattr(r, "targetRole", None) or None,
         )
       )
-    if not arcs:
-      continue
-
     networks.append(
       Network(
         role_uri=role_uri,
