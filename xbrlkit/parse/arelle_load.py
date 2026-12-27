@@ -287,8 +287,8 @@ def _register_packages(cntlr: Any, packages: Sequence[str | Path]) -> None:
     if repaired is not None and _add_package(cntlr, repaired):
       added = True
       logger.warning(
-        "%s: its manifest is not a valid taxonomy package file; registered "
-        "from a copy with a minimal one, so its catalog applies",
+        "%s was refused as a taxonomy package; registered from a copy with "
+        "a minimal manifest, so its catalog applies",
         package,
       )
     else:
@@ -308,6 +308,8 @@ def _add_package(cntlr: Any, package: str | Path) -> bool:
     return False
 
 
+# Where the Taxonomy Packages specification puts the manifest: in META-INF
+# under the archive's one top-level folder, with exactly this name.
 _MANIFEST_RE = re.compile(r"[^/]+/META-INF/taxonomyPackage\.xml")
 _MINIMAL_MANIFEST = (
   '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -330,35 +332,61 @@ def _repaired_package(package: Path, state: LoadState) -> Path | None:
   schema is. Without the catalog that schema is looked for on the filer's own
   website, and the filing does not load. The copy keeps every file of the
   package as it is and replaces only the manifest.
+
+  Never raises: an archive that cannot be copied is ``None`` too, and leaves
+  no folder behind.
   """
+  import copy
+  import hashlib
   from xml.sax.saxutils import escape
-  from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+  from zipfile import ZIP_DEFLATED, ZipFile
 
   if not package.is_file():
     return None
+  folder: Path | None = None
   try:
     with ZipFile(package) as source:
-      names = source.namelist()
-      manifests = [n for n in names if _MANIFEST_RE.fullmatch(n.replace("\\", "/"))]
+      members = source.infolist()
+      manifests = [
+        m.filename
+        for m in members
+        if _MANIFEST_RE.fullmatch(m.filename.replace("\\", "/"))
+      ]
       if len(manifests) != 1:
         return None
       root = manifests[0].replace("\\", "/").split("/", 1)[0]
+      # Two refused packages in one load can share a folder name; their paths
+      # differ, so their identifiers do.
+      where = hashlib.sha256(str(package.resolve()).encode()).hexdigest()[:12]
+      manifest = _MINIMAL_MANIFEST.format(
+        identifier=escape(f"urn:xbrlkit:repaired-package:{root}:{where}"),
+        name=escape(root),
+      )
       folder = Path(tempfile.mkdtemp(prefix="xbrlkit-package-"))
-      state.temp_dirs.append(folder)
       repaired = folder / package.name
       with ZipFile(repaired, "w", ZIP_DEFLATED) as target:
-        for name in names:
-          if name == manifests[0]:
-            manifest = _MINIMAL_MANIFEST.format(
-              identifier=escape(f"urn:xbrlkit:repaired-package:{root}"),
-              name=escape(root),
-            )
-            target.writestr(name, manifest)
-          else:
-            target.writestr(source.getinfo(name), source.read(name))
-  except (BadZipFile, OSError) as exc:
+        for member in members:
+          if member.filename == manifests[0]:
+            target.writestr(member.filename, manifest)
+            continue
+          # Writing changes the entry it is given, so the copy gets its own.
+          entry = copy.copy(member)
+          if member.is_dir():
+            target.writestr(entry, b"")
+            continue
+          # One member at a time and never whole in memory: a report package
+          # can carry large images.
+          with source.open(member) as filed, target.open(entry, "w") as copied:
+            shutil.copyfileobj(filed, copied)
+  except Exception as exc:
+    # The package is already refused, and an archive that cannot be copied (a
+    # corrupt or encrypted member, a compression Python does not read) leaves
+    # it that way. It must not sink the load.
     logger.debug("could not repair %s: %s", package, exc)
+    if folder is not None:
+      shutil.rmtree(folder, ignore_errors=True)
     return None
+  state.temp_dirs.append(folder)
   return repaired
 
 

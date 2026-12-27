@@ -256,7 +256,9 @@ When registration of a package archive is refused, the load registers a copy
 instead: every file as it is, and the manifest replaced by the least a
 taxonomy package needs. The copy lives in a temporary folder that `close`
 removes, and the load logs that it happened. A manifest in an unpacked folder
-is not repaired; nothing is written into a folder the caller owns.
+is not repaired; nothing is written into a folder the caller owns. An archive
+that cannot be copied (a corrupt or encrypted member) stays refused, and the
+load goes on without it.
 
 ## Registered taxonomies
 
