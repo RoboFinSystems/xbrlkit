@@ -934,8 +934,10 @@ def _fact_content(fact: XbrlFact) -> tuple[Any, ...]:
 
 
 def _normalize_cik(raw: str | None) -> str:
+  # At most ten digits is a CIK; a longer run is another scheme's identifier
+  # (an all-digit LEI) and keeps its leading zeros.
   text = str(raw or "")
-  if text.isdigit():
+  if text.isdigit() and len(text) <= 10:
     return text.lstrip("0").zfill(10)
   return text
 

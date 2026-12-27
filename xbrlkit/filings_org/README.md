@@ -15,6 +15,8 @@ client = FilingsOrgClient()
 client.entity("213800H2PQMIF3OVZY47")  # KAINOS GROUP PLC
 client.entity_filings("213800H2PQMIF3OVZY47")  # newest period first
 client.filings(country="FI", limit=25)  # by country
+for record in client.iter_filings():  # the whole index, newest added first
+  ...
 ```
 
 ```bash
@@ -36,6 +38,18 @@ name comes from the index and its scheme is **ISO 17442**. That is what comes
 back from `describe_filing`, and it is the honest answer rather than an empty
 `cik` field.
 
+## Listing the whole index
+
+`iter_filings()` walks every filing a page at a time, the most recently added
+first, following the index's own `next` links. `added_since` (the `date_added`
+of the newest filing already held) ends the walk at the first filing added at
+or before it, so a second pass reads only what is new.
+
+Each record carries the index's own account of the filing: `date_added`,
+`processed`, `sha256` and, for some filings only, `published`. `serve` uses
+`published` as the filing date when the index has it. A downloaded package is
+checked against `sha256`, and one that does not match is refused.
+
 ## Worth knowing before planning against it
 
 **It is not all of Europe.** Germany files to the Bundesanzeiger, which does
@@ -55,3 +69,8 @@ names the documents that did not and counts the facts left in the report.
 **A period that has not ended is not the latest filing, it is a mistake.** One
 Finnish filer's entry reports a period ending in 2031, so `lei:` passes over
 future periods unless every filing has one.
+
+**It is slow, and it drops connections.** A listing page can take most of a
+minute and the same request often succeeds on the next try, so every request is
+given two minutes and tried up to four times before its failure is the answer.
+A full listing runs to hours, not minutes.

@@ -1212,9 +1212,13 @@ def _to_date(value: Any) -> date | None:
 
 
 def _normalize_cik(raw: Any) -> str:
-  """Zero-pad a numeric CIK to 10 digits; pass non-numeric ids through."""
+  """Zero-pad a numeric CIK to 10 digits; pass every other id through.
+
+  A CIK is at most ten digits. A longer run of digits is another scheme's
+  identifier (an LEI can be all digits) and is left exactly as written.
+  """
   text = str(raw)
-  if text.isdigit():
+  if text.isdigit() and len(text) <= 10:
     return text.lstrip("0").zfill(10)
   return text
 
