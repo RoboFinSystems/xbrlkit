@@ -13,6 +13,7 @@ from datetime import date, datetime
 from xbrlkit.parse import ids
 from xbrlkit.parse.to_model import (
   _classify_arcrole,
+  _extension_namespace,
   _make_period,
   _make_unit,
   _measure_token,
@@ -268,3 +269,75 @@ def test_calculations_1_1_is_the_calculation_linkbase():
   )
   assert _classify_arcrole("http://xbrl.org/int/dim/arcrole/all") == "definition"
   assert _classify_arcrole("http://www.xbrl.org/2003/arcrole/concept-label") is None
+
+
+# --- the filer's own namespace ----------------------------------------------
+
+
+class _FakeDoc:
+  def __init__(self, filepath, namespace=None, references=()):
+    self.filepath = filepath
+    self.filepathdir = filepath.rsplit("/", 1)[0]
+    self.targetNamespace = namespace
+    self.referencesDocument = {ref: None for ref in references}
+
+
+class _FakeMx:
+  def __init__(self, report, schemas):
+    self.modelDocument = report
+    self.namespaceDocs = {doc.targetNamespace: [doc] for doc in schemas}
+
+
+IFRS = _FakeDoc(
+  "/cache/http/xbrl.ifrs.org/full_ifrs-cor.xsd", "https://xbrl.ifrs.org/ifrs-full"
+)
+
+
+def test_extension_namespace_is_the_schema_beside_an_edgar_report():
+  own = _FakeDoc("/tmp/filing/acme-20241231.xsd", "http://acme.example/20241231")
+  report = _FakeDoc("/tmp/filing/acme-20241231.htm", references=[own])
+  assert _extension_namespace(_FakeMx(report, [IFRS, own])) == (
+    "http://acme.example/20241231"
+  )
+
+
+def test_extension_namespace_is_found_inside_a_report_package():
+  """An ESEF package keeps the report under ``reports/`` and the filer's
+  schema under a directory named for their domain, read from the archive."""
+  own = _FakeDoc(
+    "/downloads/acme.zip/acme-2025-12-31/www.acme.example/xbrl/acme-2025.xsd",
+    "http://www.acme.example/20251231",
+  )
+  report = _FakeDoc(
+    "/tmp/unzipped/acme-2025-12-31/reports/acme-2025-12-31.xhtml", references=[own]
+  )
+  assert _extension_namespace(_FakeMx(report, [IFRS, own])) == (
+    "http://www.acme.example/20251231"
+  )
+
+
+def test_extension_namespace_prefers_the_schema_the_report_references():
+  own = _FakeDoc(
+    "/downloads/acme.zip/acme-2025-12-31/www.acme.example/acme-2025.xsd",
+    "http://www.acme.example/20251231",
+  )
+  bundled = _FakeDoc(
+    "/downloads/acme.zip/acme-2025-12-31/www.acme.example/types.xsd",
+    "http://www.acme.example/types",
+  )
+  inline = _FakeDoc(
+    "/tmp/unzipped/acme-2025-12-31/reports/acme-2025-12-31.xhtml", references=[own]
+  )
+  # An inline document set stands one step above the documents in it.
+  document_set = _FakeDoc(
+    "/tmp/unzipped/acme-2025-12-31/reports/_IXDS", references=[inline]
+  )
+  mx = _FakeMx(document_set, [IFRS, own, bundled])
+  assert _extension_namespace(mx) == "http://www.acme.example/20251231"
+
+
+def test_extension_namespace_is_none_when_a_report_ships_no_schema():
+  report = _FakeDoc("/tmp/bare/report.xhtml", references=[IFRS])
+  assert _extension_namespace(_FakeMx(report, [IFRS])) is None
+  packaged = _FakeDoc("/tmp/pkg-2025/reports/report.xhtml", references=[IFRS])
+  assert _extension_namespace(_FakeMx(packaged, [IFRS])) is None

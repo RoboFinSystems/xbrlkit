@@ -841,18 +841,72 @@ def _md5(fact: Any) -> str | None:
 
 
 def _extension_namespace(mx: ModelXbrl) -> str | None:
-  """The filer's own taxonomy namespace: the schema that sits in the filing's
-  directory, as opposed to the standard taxonomies fetched by URL."""
+  """The filer's own taxonomy namespace: the schema shipped with the filing, as
+  opposed to the standard taxonomies fetched by URL.
+
+  EDGAR ships it beside the report, in one flat directory. A report package
+  (ESEF, and any filing under the Report Package specification) ships it
+  elsewhere in the package: the report is under ``reports/`` and the schema
+  under a directory named for the filer's domain.
+  """
   model_document = getattr(mx, "modelDocument", None)
   filing_dir = getattr(model_document, "filepathdir", None)
   if not filing_dir:
     return None
-  for namespace, docs in (getattr(mx, "namespaceDocs", None) or {}).items():
+  namespace_docs = getattr(mx, "namespaceDocs", None) or {}
+  for namespace, docs in namespace_docs.items():
     if not docs:
       continue
     if getattr(docs[0], "filepathdir", None) == filing_dir:
       return str(namespace)
+
+  package = _report_package_root(filing_dir)
+  if package is None:
+    return None
+  marker = f"/{package}/"
+  shipped = {
+    str(namespace)
+    for namespace, docs in namespace_docs.items()
+    if docs and marker in _posix(getattr(docs[0], "filepath", None))
+  }
+  if len(shipped) > 1:
+    # A package that ships more than one schema: the one the report itself
+    # references is the filer's entry point.
+    shipped &= _referenced_namespaces(model_document)
+  return shipped.pop() if len(shipped) == 1 else None
+
+
+def _posix(path: Any) -> str:
+  return str(path or "").replace("\\", "/")
+
+
+def _report_package_root(filing_dir: str) -> str | None:
+  """The name of a report package's top-level directory, given the directory
+  a report inside it sits in (``<root>/reports`` or below); ``None`` when the
+  report is not laid out as a report package."""
+  parts = [part for part in _posix(filing_dir).split("/") if part]
+  for index in range(len(parts) - 1, 0, -1):
+    if parts[index] == "reports":
+      return parts[index - 1]
   return None
+
+
+def _referenced_namespaces(model_document: Any) -> set[str]:
+  """Namespaces of the schemas a report references directly. An inline
+  document set is one step removed from them, so two levels are walked."""
+  found: set[str] = set()
+  level = [model_document]
+  for _ in range(2):
+    following: list[Any] = []
+    for doc in level:
+      for ref in getattr(doc, "referencesDocument", None) or {}:
+        namespace = getattr(ref, "targetNamespace", None)
+        if namespace:
+          found.add(str(namespace))
+        else:
+          following.append(ref)
+    level = following
+  return found
 
 
 def _make_labels(mx: ModelXbrl, concept: Any) -> tuple[list[Label], str | None]:
