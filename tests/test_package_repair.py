@@ -8,8 +8,10 @@ looked for on the filer's website.
 
 from __future__ import annotations
 
+import tempfile
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -79,11 +81,16 @@ def test_what_is_not_a_package_archive_is_left_alone(tmp_path: Path) -> None:
   with zipfile.ZipFile(plain, "w") as zf:
     zf.writestr("report.xhtml", "<html/>")
   assert _repaired_package(plain, state) is None  # a zip with no manifest
+  twice = tmp_path / "twice.zip"
+  with zipfile.ZipFile(twice, "w") as zf:
+    zf.writestr(MANIFEST, BAD_MANIFEST)
+    zf.writestr("other-2020/META-INF/taxonomyPackage.xml", BAD_MANIFEST)
+  assert _repaired_package(twice, state) is None  # which one is the package's?
   assert state.temp_dirs == []
 
 
 def test_a_refused_package_is_registered_from_its_repaired_copy(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+  tmp_path: Path,
 ) -> None:
   from arelle import PackageManager
 
@@ -115,6 +122,94 @@ def test_a_valid_package_is_registered_as_it_is(tmp_path: Path) -> None:
     arelle_load._register_packages(cntlr, [package])
     assert PackageManager.isMappedUrl("http://www.acme.example/2020/acme-2020.xsd")
     assert arelle_load.load_state(cntlr).temp_dirs == []
+  finally:
+    arelle_load.close(cntlr)
+    PackageManager.reset()
+
+
+def test_folders_and_stored_members_come_through_as_filed(tmp_path: Path) -> None:
+  package = tmp_path / "acme-2020-12-31.zip"
+  picture = bytes(range(256)) * 4096  # a megabyte, stored uncompressed
+  with zipfile.ZipFile(package, "w") as zf:
+    zf.mkdir("acme-2020-12-31")
+    zf.mkdir("acme-2020-12-31/META-INF")
+    zf.writestr(MANIFEST, BAD_MANIFEST)
+    zf.writestr(CATALOG, CATALOG_XML, compress_type=zipfile.ZIP_DEFLATED)
+    zf.writestr("acme-2020-12-31/reports/logo.png", picture)
+  repaired = _repaired_package(package, LoadState())
+  assert repaired is not None
+  with zipfile.ZipFile(package) as before, zipfile.ZipFile(repaired) as after:
+    assert after.testzip() is None
+    assert after.namelist() == before.namelist()
+    logo = after.getinfo("acme-2020-12-31/reports/logo.png")
+    assert logo.compress_type == zipfile.ZIP_STORED
+    assert after.read(logo) == picture
+    assert after.getinfo(CATALOG).compress_type == zipfile.ZIP_DEFLATED
+    assert after.getinfo("acme-2020-12-31/META-INF/").is_dir()
+
+
+def test_two_refused_packages_with_one_folder_name_get_two_identifiers(
+  tmp_path: Path,
+) -> None:
+  manifests = []
+  for folder in ("first", "second"):
+    (tmp_path / folder).mkdir()
+    repaired = _repaired_package(_package(tmp_path / folder), LoadState())
+    assert repaired is not None
+    with zipfile.ZipFile(repaired) as zf:
+      manifests.append(zf.read(MANIFEST).decode())
+  assert manifests[0] != manifests[1]
+
+
+def test_an_archive_that_cannot_be_copied_stays_refused(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  package = tmp_path / "acme-2020-12-31.zip"
+  with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr(MANIFEST, BAD_MANIFEST)
+    zf.writestr(SCHEMA, SCHEMA_XML * 200)
+    start = zf.getinfo(SCHEMA).header_offset + 30 + len(SCHEMA)
+  # Overwrite the start of the schema's compressed bytes: the archive opens
+  # and lists, and reading that one member fails inside the decompressor.
+  data = bytearray(package.read_bytes())
+  data[start : start + 8] = b"\xff" * 8
+  package.write_bytes(bytes(data))
+
+  made: list[Path] = []
+
+  def mkdtemp(**kwargs: Any) -> str:
+    folder = tmp_path / f"made-{len(made)}"
+    folder.mkdir()
+    made.append(folder)
+    return str(folder)
+
+  monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+  state = LoadState()
+  assert _repaired_package(package, state) is None
+  assert state.temp_dirs == []
+  assert len(made) == 1 and not made[0].exists()
+
+
+def test_a_package_arelle_raises_on_is_repaired_too(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  from arelle import PackageManager
+
+  package = _package(tmp_path)
+  add_package = PackageManager.addPackage
+
+  def raising(cntlr: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+    # What some Arelle versions do with an invalid manifest.
+    if url == str(package):
+      raise KeyError("name")
+    return add_package(cntlr, url, *args, **kwargs)
+
+  monkeypatch.setattr(PackageManager, "addPackage", raising)
+  cntlr = arelle_load._build_controller(tmp_path / "cache", offline=True)
+  try:
+    arelle_load._register_packages(cntlr, [package])
+    assert PackageManager.isMappedUrl("http://www.acme.example/2020/acme-2020.xsd")
+    assert len(arelle_load.load_state(cntlr).temp_dirs) == 1
   finally:
     arelle_load.close(cntlr)
     PackageManager.reset()
