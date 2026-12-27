@@ -40,7 +40,10 @@ from __future__ import annotations
 import email.utils
 import logging
 import os
+import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.error
 from collections.abc import Sequence
@@ -147,6 +150,9 @@ class LoadState:
   unresolved: list[str] = field(default_factory=list)
   missing_rewrites: dict[str, str] = field(default_factory=dict)
   backoffs: int = 0
+  # Folders this load made and :func:`close` removes: a repaired copy of a
+  # package Arelle would not register as filed.
+  temp_dirs: list[Path] = field(default_factory=list)
 
   def note_unresolved(self, url: str) -> None:
     if url not in self.unresolved:
@@ -272,15 +278,88 @@ def _register_packages(cntlr: Any, packages: Sequence[str | Path]) -> None:
   PackageManager.init(cntlr, loadPackagesConfig=False)
   added = False
   for package in packages:
-    try:
-      if PackageManager.addPackage(cntlr, str(package)):
-        added = True
-      else:
-        logger.warning("not a taxonomy package: %s", package)
-    except Exception as exc:  # a malformed package must not sink the load
-      logger.warning("could not register taxonomy package %s: %s", package, exc)
+    if _add_package(cntlr, package):
+      added = True
+      continue
+    # Arelle refuses a package over any error in its manifest, and on some
+    # versions raises on one. Either way the catalog was never applied.
+    repaired = _repaired_package(Path(package), load_state(cntlr))
+    if repaired is not None and _add_package(cntlr, repaired):
+      added = True
+      logger.warning(
+        "%s: its manifest is not a valid taxonomy package file; registered "
+        "from a copy with a minimal one, so its catalog applies",
+        package,
+      )
+    else:
+      logger.warning("not a taxonomy package: %s", package)
   if added:
     PackageManager.rebuildRemappings(cntlr)
+
+
+def _add_package(cntlr: Any, package: str | Path) -> bool:
+  """Register one package; a malformed one must not sink the load."""
+  from arelle import PackageManager
+
+  try:
+    return bool(PackageManager.addPackage(cntlr, str(package)))
+  except Exception as exc:
+    logger.warning("could not register taxonomy package %s: %s", package, exc)
+    return False
+
+
+_MANIFEST_RE = re.compile(r"[^/]+/META-INF/taxonomyPackage\.xml")
+_MINIMAL_MANIFEST = (
+  '<?xml version="1.0" encoding="UTF-8"?>\n'
+  '<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package" '
+  'xml:lang="en">\n'
+  "  <tp:identifier>{identifier}</tp:identifier>\n"
+  "  <tp:name>{name}</tp:name>\n"
+  "</tp:taxonomyPackage>\n"
+)
+
+
+def _repaired_package(package: Path, state: LoadState) -> Path | None:
+  """A copy of a package archive whose manifest is the least a taxonomy
+  package needs, or ``None`` when ``package`` is not an archive with one.
+
+  Arelle validates ``META-INF/taxonomyPackage.xml`` against the package schema
+  and refuses the whole package on any error in it, the catalog included. The
+  errors seen are in what describes the publisher (a country that is not a
+  two-letter code, or is empty) and have no bearing on where the filer's
+  schema is. Without the catalog that schema is looked for on the filer's own
+  website, and the filing does not load. The copy keeps every file of the
+  package as it is and replaces only the manifest.
+  """
+  from xml.sax.saxutils import escape
+  from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+
+  if not package.is_file():
+    return None
+  try:
+    with ZipFile(package) as source:
+      names = source.namelist()
+      manifests = [n for n in names if _MANIFEST_RE.fullmatch(n.replace("\\", "/"))]
+      if len(manifests) != 1:
+        return None
+      root = manifests[0].replace("\\", "/").split("/", 1)[0]
+      folder = Path(tempfile.mkdtemp(prefix="xbrlkit-package-"))
+      state.temp_dirs.append(folder)
+      repaired = folder / package.name
+      with ZipFile(repaired, "w", ZIP_DEFLATED) as target:
+        for name in names:
+          if name == manifests[0]:
+            manifest = _MINIMAL_MANIFEST.format(
+              identifier=escape(f"urn:xbrlkit:repaired-package:{root}"),
+              name=escape(root),
+            )
+            target.writestr(name, manifest)
+          else:
+            target.writestr(source.getinfo(name), source.read(name))
+  except (BadZipFile, OSError) as exc:
+    logger.debug("could not repair %s: %s", package, exc)
+    return None
+  return repaired
 
 
 def load_state(cntlr: Any) -> LoadState:
@@ -300,6 +379,9 @@ def close(cntlr: Any) -> None:
     cntlr.close()
   except Exception:
     pass
+  state = getattr(cntlr, "_xbrlkit_load_state", None)
+  for folder in getattr(state, "temp_dirs", None) or []:
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def _build_controller(

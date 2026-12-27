@@ -244,6 +244,20 @@ A package is registered for the one load. Arelle keeps its registrations for
 the life of the process, so `load_model` clears them first: a later filing
 never resolves through an earlier filing's catalog.
 
+### A manifest Arelle refuses
+
+Arelle validates a package's `META-INF/taxonomyPackage.xml` and refuses the
+whole package on any error in it, the catalog included. First-year ESEF
+packages often carry one in what describes the publisher (a country that is
+not a two-letter code, or is empty). Without the catalog the filer's own
+schema is looked for on the filer's website and the filing does not load.
+
+When registration of a package archive is refused, the load registers a copy
+instead: every file as it is, and the manifest replaced by the least a
+taxonomy package needs. The copy lives in a temporary folder that `close`
+removes, and the load logs that it happened. A manifest in an unpacked folder
+is not repaired; nothing is written into a folder the caller owns.
+
 ## Registered taxonomies
 
 Some filings come with no package and no URL. An NSE results filing names
