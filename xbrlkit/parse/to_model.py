@@ -81,6 +81,7 @@ ROLES_FILTERED = {
 _DEI_FISCAL_YEAR = "dei:DocumentFiscalYearFocus"
 _DEI_FISCAL_PERIOD = "dei:DocumentFiscalPeriodFocus"
 _DEI_FISCAL_YEAR_END = "dei:CurrentFiscalYearEndDate"
+_DEI_PERIOD_END = "dei:DocumentPeriodEndDate"
 
 # Concept local names (start, end) under which a filing states the period of
 # the context they sit in. The Indian exchanges' results taxonomies report
@@ -89,6 +90,29 @@ _DEI_FISCAL_YEAR_END = "dei:CurrentFiscalYearEndDate"
 _REPORTING_PERIOD_FACTS = (
   ("DateOfStartOfReportingPeriod", "DateOfEndOfReportingPeriod"),
 )
+
+# Concept local names under which the same taxonomies state what the filing as a
+# whole covers. They have no ``dei`` cover page.
+_PERIOD_END_FACT = "DateOfEndOfReportingPeriod"
+_FINANCIAL_YEAR_END_FACT = "DateOfEndOfFinancialYear"
+_REPORTING_QUARTER_FACT = "ReportingQuarter"
+_FILING_PERIOD_FACTS = frozenset(
+  (_PERIOD_END_FACT, _FINANCIAL_YEAR_END_FACT, _REPORTING_QUARTER_FACT)
+)
+# Every value the 2025 and 2026 integrated filing taxonomies allow for
+# ``ReportingQuarter``. The older results taxonomies leave it free text and the
+# filings use the same words.
+_REPORTING_QUARTERS = {
+  "first quarter": "Q1",
+  "second quarter": "Q2",
+  "third quarter": "Q3",
+  "fourth quarter": "Q4",
+  "half yearly": "H1",
+  "yearly": "FY",
+}
+# The context of the column a results filing reports; ``FourD`` is the year to
+# date beside it.
+_REPORTED_CONTEXT = "OneD"
 
 # A context id ``Four<X>D``; its quarter sibling, if any, is ``One<X>D``.
 _FOUR_D_CONTEXT = re.compile(r"^Four(.+)D$")
@@ -131,6 +155,9 @@ def to_xbrl_model(
   fiscal_year_focus: str | None = None
   fiscal_period_focus: str | None = None
   fiscal_year_end_month: str | None = None
+  dei_period_end = False
+  # Concept local name -> context id -> the values stated there.
+  stated_period: dict[str, dict[str, set[str]]] = {}
 
   tally = _ParseTally()
   rebuilt_contexts = _recoverable_contexts(mx, main_cik)
@@ -164,6 +191,8 @@ def to_xbrl_model(
       month = _fiscal_year_end_month(f.value)
       if month is not None:
         fiscal_year_end_month = month
+    elif qname_str == _DEI_PERIOD_END:
+      dei_period_end = True
 
     # Concept (deduped by qname). Full DTS coverage is completed below from
     # dimension members (in _make_dims) and network endpoints (in
@@ -218,6 +247,12 @@ def to_xbrl_model(
     undeclared: list[tuple[str, str | None]] = []
     dims = [] if rebuilt else _make_dims(context, mx, concepts, namespaces, undeclared)
     tally.undeclared_members(undeclared)
+    local_name = concept.qname.localName
+    if local_name in _FILING_PERIOD_FACTS and (rebuilt or not context.qnameDims):
+      text = _text(raw_value)
+      if text is not None:
+        by_context = stated_period.setdefault(local_name, {})
+        by_context.setdefault(context_id or "", set()).add(text)
     source_hash = _md5(f)
     if rebuilt:
       source_hash = _orphan_hash(f, source_hash, context_id, unit_ref)
@@ -258,11 +293,28 @@ def to_xbrl_model(
   networks = _make_networks(mx, concepts, namespaces, validation_networks)
   _mark_domain_members(concepts, facts, networks)
 
+  # The filing's own period facts fill only what no other source has set.
+  period_end = _iso_date(_stated_value(stated_period, _PERIOD_END_FACT))
+  year_end = _iso_date(_stated_value(stated_period, _FINANCIAL_YEAR_END_FACT))
+  quarter = _stated_value(stated_period, _REPORTING_QUARTER_FACT)
   updated_filing = filing.model_copy(
     update={
-      "fiscal_year_focus": fiscal_year_focus or filing.fiscal_year_focus,
-      "fiscal_period_focus": fiscal_period_focus or filing.fiscal_period_focus,
-      "fiscal_year_end_month": (fiscal_year_end_month or filing.fiscal_year_end_month),
+      "report_date": filing.report_date or (None if dei_period_end else period_end),
+      "fiscal_year_focus": (
+        fiscal_year_focus
+        or filing.fiscal_year_focus
+        or (str(year_end.year) if year_end else None)
+      ),
+      "fiscal_period_focus": (
+        fiscal_period_focus
+        or filing.fiscal_period_focus
+        or _REPORTING_QUARTERS.get((quarter or "").lower())
+      ),
+      "fiscal_year_end_month": (
+        fiscal_year_end_month
+        or filing.fiscal_year_end_month
+        or (f"{year_end.month:02d}" if year_end else None)
+      ),
       "taxonomy_namespaces": sorted(set(filing.taxonomy_namespaces) | namespaces),
       "extension_namespace": filing.extension_namespace or _extension_namespace(mx),
     }
@@ -467,6 +519,19 @@ def _describe_report(report: ParseReport) -> str:
       + ")"
     )
   return "; ".join(parts)
+
+
+def _stated_value(
+  stated: dict[str, dict[str, set[str]]], local_name: str
+) -> str | None:
+  """The one value the filing states for ``local_name``, or ``None``.
+
+  The reported column's (``OneD``) wins. Without one, every context that states
+  it must agree; otherwise there is no telling which is the filing's.
+  """
+  by_context = stated.get(local_name, {})
+  values = by_context.get(_REPORTED_CONTEXT) or set().union(*by_context.values())
+  return next(iter(values)) if len(values) == 1 else None
 
 
 def _recoverable_contexts(mx: ModelXbrl, filing_id: str) -> dict[str, _RebuiltContext]:

@@ -107,6 +107,28 @@ figures are the quarter's. Nothing inside that filing contradicts its dates, so
 the parse keeps them; only the company's second filing for the quarter shows the
 mismatch. Compare the two filings before relying on such a period.
 
+### The period and fiscal year of an NSE filing
+
+NSE and BSE filings have no `dei` cover page. They state the same things under
+their own taxonomy's names, and the parse reads them by local name, so the
+results (`in-bse-fin`) and integrated filing (`in-capmkt`) taxonomies are both
+covered:
+
+| `FilingMeta` field | Fact | Value |
+| --- | --- | --- |
+| `report_date` | `DateOfEndOfReportingPeriod` | the date |
+| `fiscal_year_focus` | `DateOfEndOfFinancialYear` | its year: `2026` for FY2025-26, the convention EDGAR uses |
+| `fiscal_year_end_month` | `DateOfEndOfFinancialYear` | its month, `03` |
+| `fiscal_period_focus` | `ReportingQuarter` | First to Fourth quarter `Q1` to `Q4`, Half yearly `H1`, Yearly `FY` |
+
+- They fill only a field that EDGAR, filings.xbrl.org and `dei` left empty.
+- Only facts with no dimensions count. The `OneD` context, the column the filing
+  reports, wins; without one, every context that states the fact must agree. A
+  value that is missing, ambiguous or not in the table leaves the field empty.
+- `TypeOfReportingPeriod` is not used: the integrated filing taxonomies allow it
+  only `Quarterly` and `Half Yearly`, so it never says a filing is annual.
+- `form` stays empty. The filings carry no form type.
+
 ### Which concepts are domain members
 
 `Concept.is_domain_member` marks a concept the filing uses as a dimension
