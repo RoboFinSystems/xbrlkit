@@ -310,6 +310,33 @@ def test_dei_facts_win(tmp_path: Path):
   )
 
 
+def _member_context(prefix: str) -> str:
+  context = _context("North", "2025-07-01", "2025-09-30", f"{prefix}:NorthMember")
+  return context.replace("t:SegmentAxis", f"{prefix}:SegmentAxis")
+
+
+@pytest.mark.parametrize(
+  "dei",
+  [
+    _text("DocumentPeriodEndDate", "OneD", "", "dei"),
+    _text("DocumentPeriodEndDate", "OneD", "not a date", "dei"),
+    _member_context("dei")
+    + _text("DocumentPeriodEndDate", "North", "2020-01-31", "dei"),
+  ],
+  ids=["empty", "unreadable", "dimensioned"],
+)
+def test_a_dei_period_end_that_states_nothing_is_passed_over(tmp_path: Path, dei: str):
+  loaded = _load(tmp_path, SECOND_QUARTER, prefix="dei", extra=dei)
+  assert "dei:DocumentPeriodEndDate" in {f.concept_qname for f in loaded.model.facts}
+  assert loaded.model.filing.report_date == date(2025, 9, 30)
+
+
+def test_a_dei_period_end_is_the_one_shown(tmp_path: Path):
+  dei = _text("DocumentPeriodEndDate", "OneD", "2020-01-31", "dei")
+  loaded = _load(tmp_path, SECOND_QUARTER, prefix="dei", extra=dei)
+  assert loaded.model.filing.report_date == date(2020, 1, 31)
+
+
 def test_the_receipt_and_describe_filing_show_them(tmp_path: Path):
   loaded = _load(tmp_path, SECOND_QUARTER)
   for payload in (tools.load_receipt(loaded), tools.describe_filing(loaded)):

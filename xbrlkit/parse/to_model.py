@@ -155,7 +155,6 @@ def to_xbrl_model(
   fiscal_year_focus: str | None = None
   fiscal_period_focus: str | None = None
   fiscal_year_end_month: str | None = None
-  dei_period_end = False
   # Concept local name -> context id -> the values stated there.
   stated_period: dict[str, dict[str, set[str]]] = {}
 
@@ -191,8 +190,6 @@ def to_xbrl_model(
       month = _fiscal_year_end_month(f.value)
       if month is not None:
         fiscal_year_end_month = month
-    elif qname_str == _DEI_PERIOD_END:
-      dei_period_end = True
 
     # Concept (deduped by qname). Full DTS coverage is completed below from
     # dimension members (in _make_dims) and network endpoints (in
@@ -293,7 +290,14 @@ def to_xbrl_model(
   networks = _make_networks(mx, concepts, namespaces, validation_networks)
   _mark_domain_members(concepts, facts, networks)
 
-  # The filing's own period facts fill only what no other source has set.
+  # The filing's own period facts fill only what no other source has set. A usable
+  # ``dei`` period end is left to the reader of the cover page.
+  dei_period_end = any(
+    fact.concept_qname == _DEI_PERIOD_END
+    and not fact.dims
+    and _iso_date(fact.value_str) is not None
+    for fact in facts
+  )
   period_end = _iso_date(_stated_value(stated_period, _PERIOD_END_FACT))
   year_end = _iso_date(_stated_value(stated_period, _FINANCIAL_YEAR_END_FACT))
   quarter = _stated_value(stated_period, _REPORTING_QUARTER_FACT)
