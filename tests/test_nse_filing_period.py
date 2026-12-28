@@ -1,0 +1,349 @@
+"""The filing's period end and fiscal year, read from an NSE filing's own facts.
+
+NSE and BSE filings carry no ``dei`` cover page; they state the same things
+under their own taxonomy's names. The instances are synthetic and load offline.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from xbrlkit.deserialize.holon import from_holon_json
+from xbrlkit.model import FilingMeta
+from xbrlkit.parse import close, load_model, to_xbrl_model
+from xbrlkit.serialize import to_holon
+from xbrlkit.serve import tools
+
+ITEMS = {
+  "Revenue": "monetaryItemType",
+  "DateOfStartOfReportingPeriod": "dateItemType",
+  "DateOfEndOfReportingPeriod": "dateItemType",
+  "DateOfEndOfFinancialYear": "dateItemType",
+  "ReportingQuarter": "stringItemType",
+}
+
+
+def _schema(prefix: str, namespace: str, items: dict[str, str]) -> str:
+  elements = "".join(
+    f'<xs:element name="{name}" id="x_{name}" type="xbrli:{kind}"'
+    ' substitutionGroup="xbrli:item" nillable="true" xbrli:periodType="duration"/>\n'
+    for name, kind in items.items()
+  )
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+    ' xmlns:xbrli="http://www.xbrl.org/2003/instance"'
+    ' xmlns:xbrldt="http://xbrl.org/2005/xbrldt"'
+    f' xmlns:{prefix}="{namespace}" targetNamespace="{namespace}"'
+    ' elementFormDefault="qualified">\n'
+    '<xs:import namespace="http://www.xbrl.org/2003/instance"'
+    ' schemaLocation="http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd"/>\n'
+    '<xs:import namespace="http://xbrl.org/2005/xbrldt"'
+    ' schemaLocation="http://www.xbrl.org/2005/xbrldt-2005.xsd"/>\n'
+    f"{elements}"
+    '<xs:element name="SegmentAxis" id="x_SegmentAxis" type="xbrli:stringItemType"'
+    ' substitutionGroup="xbrldt:dimensionItem" abstract="true" nillable="true"'
+    ' xbrli:periodType="duration"/>\n'
+    '<xs:element name="NorthMember" id="x_NorthMember" type="xbrli:stringItemType"'
+    ' substitutionGroup="xbrli:item" abstract="true" nillable="true"'
+    ' xbrli:periodType="duration"/>\n'
+    "</xs:schema>\n"
+  )
+
+
+def _head(prefix: str, namespace: str) -> str:
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"'
+    ' xmlns:link="http://www.xbrl.org/2003/linkbase"'
+    ' xmlns:xlink="http://www.w3.org/1999/xlink"'
+    ' xmlns:xbrldi="http://xbrl.org/2006/xbrldi"'
+    ' xmlns:iso4217="http://www.xbrl.org/2003/iso4217"'
+    f' xmlns:{prefix}="{namespace}">\n'
+    '<link:schemaRef xlink:type="simple" xlink:href="t.xsd"/>\n'
+    '<xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>\n'
+  )
+
+
+def _context(context_id: str, start: str, end: str, member: str = "") -> str:
+  segment = (
+    "<xbrli:segment><xbrldi:explicitMember"
+    f' dimension="t:SegmentAxis">{member}</xbrldi:explicitMember></xbrli:segment>'
+    if member
+    else ""
+  )
+  return (
+    f'<xbrli:context id="{context_id}"><xbrli:entity>'
+    '<xbrli:identifier scheme="http://example.com/id">ACME</xbrli:identifier>'
+    f"{segment}</xbrli:entity><xbrli:period><xbrli:startDate>{start}"
+    f"</xbrli:startDate><xbrli:endDate>{end}</xbrli:endDate></xbrli:period>"
+    "</xbrli:context>\n"
+  )
+
+
+def _text(name: str, context_id: str, value: str, prefix: str = "t") -> str:
+  return f'<{prefix}:{name} contextRef="{context_id}">{value}</{prefix}:{name}>\n'
+
+
+def _dates(context_id: str, start: str, end: str) -> str:
+  return _text("DateOfStartOfReportingPeriod", context_id, start) + _text(
+    "DateOfEndOfReportingPeriod", context_id, end
+  )
+
+
+def _cover(quarter: str, year_end: str = "2026-03-31") -> str:
+  return _text("DateOfEndOfFinancialYear", "OneD", year_end) + _text(
+    "ReportingQuarter", "OneD", quarter
+  )
+
+
+REVENUE = '<t:Revenue contextRef="OneD" unitRef="INR" decimals="0">100</t:Revenue>\n'
+
+QUARTER = _context("OneD", "2025-07-01", "2025-09-30") + _dates(
+  "OneD", "2025-07-01", "2025-09-30"
+)
+YEAR_TO_DATE = _context("FourD", "2025-04-01", "2025-09-30") + _dates(
+  "FourD", "2025-04-01", "2025-09-30"
+)
+SECOND_QUARTER = QUARTER + YEAR_TO_DATE + _cover("Second quarter") + REVENUE
+
+
+def _write(folder: Path, body: str, prefix: str = "t", extra: str = "") -> Path:
+  namespace = "http://example.com/t"
+  items = ITEMS
+  if prefix == "dei":
+    namespace = "http://xbrl.sec.gov/dei/2025"
+    items = {
+      **ITEMS,
+      "DocumentFiscalYearFocus": "stringItemType",
+      "DocumentFiscalPeriodFocus": "stringItemType",
+      "CurrentFiscalYearEndDate": "gMonthDayItemType",
+      "DocumentPeriodEndDate": "dateItemType",
+    }
+    body = body.replace("<t:", "<dei:").replace("</t:", "</dei:")
+  (folder / "t.xsd").write_text(_schema(prefix, namespace, items), encoding="utf-8")
+  path = folder / "i.xml"
+  path.write_text(
+    _head(prefix, namespace) + body + extra + "</xbrli:xbrl>\n", encoding="utf-8"
+  )
+  return path
+
+
+def _filing(
+  tmp_path: Path, body: str, filing: FilingMeta | None = None, **kwargs: str
+) -> FilingMeta:
+  mx = load_model(
+    str(_write(tmp_path, body, **kwargs)), cache_dir=tmp_path / "cache", offline=True
+  )
+  try:
+    meta = filing or FilingMeta(accession="acc", cik="0000000042")
+    return to_xbrl_model(mx, meta).filing
+  finally:
+    close(mx.modelManager.cntlr)
+
+
+def _stated(
+  filing: FilingMeta,
+) -> tuple[date | None, str | None, str | None, str | None]:
+  return (
+    filing.report_date,
+    filing.fiscal_year_focus,
+    filing.fiscal_period_focus,
+    filing.fiscal_year_end_month,
+  )
+
+
+def _load(tmp_path: Path, body: str, **kwargs: str):
+  from xbrlkit.config import Config
+  from xbrlkit.serve.session import FilingSession
+
+  session = FilingSession(Config(cache_dir=tmp_path / "cache", arelle_offline=True))
+  return session.load(str(_write(tmp_path, body, **kwargs)))
+
+
+def test_a_quarterly_filing(tmp_path: Path):
+  assert _stated(_filing(tmp_path, SECOND_QUARTER)) == (
+    date(2025, 9, 30),
+    "2026",
+    "Q2",
+    "03",
+  )
+
+
+@pytest.mark.parametrize(
+  ("quarter", "expected"),
+  [
+    ("First quarter", "Q1"),
+    ("Second quarter", "Q2"),
+    ("Third quarter", "Q3"),
+    ("Fourth quarter", "Q4"),
+    ("Half yearly", "H1"),
+    ("Yearly", "FY"),
+    (" yearly ", "FY"),
+    ("Fifth quarter", None),
+  ],
+)
+def test_the_reporting_quarter_names_the_fiscal_period(
+  tmp_path: Path, quarter: str, expected: str | None
+):
+  filing = _filing(tmp_path, QUARTER + _cover(quarter) + REVENUE)
+  assert filing.fiscal_period_focus == expected
+
+
+def test_an_annual_filing(tmp_path: Path):
+  body = (
+    _context("OneD", "2025-04-01", "2026-03-31")
+    + _dates("OneD", "2025-04-01", "2026-03-31")
+    + _cover("Yearly")
+    + REVENUE
+  )
+  assert _stated(_filing(tmp_path, body)) == (date(2026, 3, 31), "2026", "FY", "03")
+
+
+def test_a_calendar_fiscal_year(tmp_path: Path):
+  body = QUARTER + _cover("Third quarter", year_end="2025-12-31") + REVENUE
+  assert _stated(_filing(tmp_path, body)) == (date(2025, 9, 30), "2025", "Q3", "12")
+
+
+def test_missing_facts_leave_their_fields_empty(tmp_path: Path):
+  only_dates = _filing(tmp_path, QUARTER + REVENUE)
+  assert _stated(only_dates) == (date(2025, 9, 30), None, None, None)
+
+  no_cover = _filing(tmp_path, _context("OneD", "2025-07-01", "2025-09-30") + REVENUE)
+  assert _stated(no_cover) == (None, None, None, None)
+
+
+def test_unreadable_values_leave_their_fields_empty(tmp_path: Path):
+  nil = (
+    '<t:DateOfEndOfFinancialYear contextRef="OneD" xsi:nil="true"'
+    ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>\n'
+    + _text("ReportingQuarter", "OneD", "")
+  )
+  assert _stated(_filing(tmp_path, QUARTER + nil + REVENUE)) == (
+    date(2025, 9, 30),
+    None,
+    None,
+    None,
+  )
+
+
+def test_the_reported_column_wins_when_period_ends_differ(tmp_path: Path):
+  later = _context("FourD", "2025-04-01", "2025-12-31") + _dates(
+    "FourD", "2025-04-01", "2025-12-31"
+  )
+  filing = _filing(tmp_path, later + QUARTER + REVENUE)
+  assert filing.report_date == date(2025, 9, 30)
+
+
+def test_other_contexts_must_agree(tmp_path: Path):
+  first = _context("A", "2025-07-01", "2025-09-30")
+  second = _context("B", "2025-10-01", "2025-12-31")
+  revenue = REVENUE.replace("OneD", "A")
+  agree = _text("DateOfEndOfReportingPeriod", "A", "2025-09-30") + _text(
+    "DateOfEndOfReportingPeriod", "B", "2025-09-30"
+  )
+  assert _filing(tmp_path, first + second + agree + revenue).report_date == date(
+    2025, 9, 30
+  )
+  differ = agree.replace(">2025-09-30</", ">2025-12-31</", 1)
+  assert _filing(tmp_path, first + second + differ + revenue).report_date is None
+
+
+def test_two_values_in_the_reported_column_fill_nothing(tmp_path: Path):
+  body = QUARTER + _cover("Second quarter") + _cover("Third quarter") + REVENUE
+  filing = _filing(tmp_path, body)
+  assert filing.fiscal_period_focus is None
+  assert filing.fiscal_year_focus == "2026"
+
+
+def test_a_dimensioned_fact_is_not_the_filings_period(tmp_path: Path):
+  body = (
+    _context("OneD", "2025-07-01", "2025-09-30")
+    + _context("SegmentD", "2025-07-01", "2025-09-30", member="t:NorthMember")
+    + _dates("SegmentD", "2025-07-01", "2025-09-30")
+    + _text("DateOfEndOfFinancialYear", "SegmentD", "2026-03-31")
+    + _text("ReportingQuarter", "SegmentD", "Second quarter")
+    + REVENUE
+  )
+  assert _stated(_filing(tmp_path, body)) == (None, None, None, None)
+
+
+def test_an_undeclared_context_still_states_them(tmp_path: Path):
+  """Older results filings never declare ``OneD``; the parse rebuilds it."""
+  body = (
+    _context("DetailD", "2025-07-01", "2025-09-30")
+    + _dates("OneD", "2025-07-01", "2025-09-30")
+    + _cover("Half yearly")
+    + REVENUE
+  )
+  assert _stated(_filing(tmp_path, body)) == (date(2025, 9, 30), "2026", "H1", "03")
+
+
+def test_what_another_source_set_is_kept(tmp_path: Path):
+  given = FilingMeta(
+    accession="acc",
+    cik="0000000042",
+    report_date=date(2020, 1, 31),
+    fiscal_year_focus="2019",
+    fiscal_period_focus="FY",
+    fiscal_year_end_month="01",
+  )
+  assert _stated(_filing(tmp_path, SECOND_QUARTER, filing=given)) == _stated(given)
+
+
+def test_dei_facts_win(tmp_path: Path):
+  dei = (
+    _text("DocumentFiscalYearFocus", "OneD", "2019", "dei")
+    + _text("DocumentFiscalPeriodFocus", "OneD", "FY", "dei")
+    + _text("CurrentFiscalYearEndDate", "OneD", "--01-31", "dei")
+    + _text("DocumentPeriodEndDate", "OneD", "2020-01-31", "dei")
+  )
+  # The period end is left to the reader of the cover page, not taken from here.
+  assert _stated(_filing(tmp_path, SECOND_QUARTER, prefix="dei", extra=dei)) == (
+    None,
+    "2019",
+    "FY",
+    "01",
+  )
+
+
+def test_the_receipt_and_describe_filing_show_them(tmp_path: Path):
+  loaded = _load(tmp_path, SECOND_QUARTER)
+  for payload in (tools.load_receipt(loaded), tools.describe_filing(loaded)):
+    filing = payload["filing"]
+    assert filing["period_end"] == "2025-09-30"
+    assert filing["fiscal_year"] == "2026"
+    assert filing["fiscal_period"] == "Q2"
+    assert filing["fiscal_year_end_month"] == "03"
+    assert filing["form"] is None
+    assert "FY2025-26" in filing["fiscal_year_note"]
+
+
+def test_no_note_without_a_stated_financial_year(tmp_path: Path):
+  filing = tools.describe_filing(_load(tmp_path, QUARTER + REVENUE))["filing"]
+  assert filing["fiscal_year"] is None
+  assert "fiscal_year_note" not in filing
+
+
+def test_a_dei_filing_gets_no_note(tmp_path: Path):
+  body = (
+    _context("OneD", "2025-07-01", "2025-09-30")
+    + _text("DocumentFiscalYearFocus", "OneD", "2025", "dei")
+    + REVENUE
+  )
+  filing = tools.describe_filing(_load(tmp_path, body, prefix="dei"))["filing"]
+  assert filing["fiscal_year"] == "2025"
+  assert "fiscal_year_note" not in filing
+
+
+def test_they_travel_through_a_holon(tmp_path: Path):
+  model = _load(tmp_path, SECOND_QUARTER).model
+  again = from_holon_json(to_holon(model)).filing
+  assert (
+    again.fiscal_year_focus,
+    again.fiscal_period_focus,
+    again.fiscal_year_end_month,
+  ) == ("2026", "Q2", "03")
