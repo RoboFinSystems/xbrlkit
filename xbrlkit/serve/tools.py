@@ -86,6 +86,10 @@ MAX_GRID_ROWS = 500
 MAX_STATEMENT_ROWS = 400
 MAX_STATEMENT_COLUMNS = 8
 MAX_BLOCK_ROWS = 400
+# The furthest a network or a block is paged to. The walk to a page goes
+# through every row before it, and a row is a path through the tree, so this
+# is also what one read costs at most.
+MAX_PAGE_OFFSET = 100_000
 # Member breakdowns are kept up to a response budget, not a count: a large
 # cube is bounded, a small table is never cut. `max_members` is the caller's
 # explicit ceiling when given.
@@ -1633,6 +1637,16 @@ def _find_network(idx: Index, statement: str, *, pure: bool = False) -> Network:
   )
 
 
+def _page_offset(offset: int | None, what: str) -> int:
+  offset = max(0, int(offset or 0))
+  if offset > MAX_PAGE_OFFSET:
+    raise ToolError(
+      f"offset {offset} is past the end of this {what}: a {what} pages to at "
+      f"most {MAX_PAGE_OFFSET} rows"
+    )
+  return offset
+
+
 def statement(
   lf: LoadedFiling,
   statement: str,
@@ -1645,7 +1659,7 @@ def statement(
   model, idx = lf.model, index_for(lf)
   network = _find_network(idx, statement, pure=pure)
   max_rows = max(1, min(int(max_rows or MAX_STATEMENT_ROWS), MAX_STATEMENT_ROWS))
-  offset = max(0, int(offset or 0))
+  offset = _page_offset(offset, "network")
 
   children: dict[str, list[Arc]] = defaultdict(list)
   parents: set[str] = set()
@@ -2133,7 +2147,7 @@ def information_block(
   blocks, membership, families = blocks_for(lf)
   st = _find_block(idx, blocks, block, pure=pure)
   max_rows = max(1, min(int(max_rows or MAX_BLOCK_ROWS), MAX_BLOCK_ROWS))
-  offset = max(0, int(offset or 0))
+  offset = _page_offset(offset, "block")
   member_limit = (
     max(1, min(int(max_members), MAX_BLOCK_MEMBERS_CAP))
     if max_members is not None

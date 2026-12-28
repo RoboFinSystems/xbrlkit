@@ -603,6 +603,20 @@ def test_statement_pages_a_network_longer_than_max_rows(loaded: LoadedFiling) ->
     tools.statement(loaded, "income statement", offset=4)
 
 
+def test_a_page_is_no_further_than_the_walk_to_it_may_cost(
+  loaded: LoadedFiling,
+) -> None:
+  # The walk to a page goes through every row before it, so an offset no
+  # network reaches is refused before the walk, whatever the tree's shape.
+  beyond = tools.MAX_PAGE_OFFSET + 1
+  with pytest.raises(tools.ToolError, match="a network pages to at most 100000 rows"):
+    tools.statement(loaded, "income statement", offset=beyond)
+  with pytest.raises(tools.ToolError, match="a block pages to at most 100000 rows"):
+    tools.information_block(loaded, IS_ROLE, offset=beyond)
+  with pytest.raises(tools.ToolError, match="past the end of this block \\("):
+    tools.information_block(loaded, IS_ROLE, offset=tools.MAX_PAGE_OFFSET)
+
+
 def test_statement_columns_put_the_year_before_its_fourth_quarter() -> None:
   model = _model()
   model.periods.append(

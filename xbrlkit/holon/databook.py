@@ -239,13 +239,14 @@ def _sections(model: XbrlModel, *, details: bool = False) -> list[_Section]:
 
   sections: list[_Section] = []
   slugs: dict[str, int] = defaultdict(int)
+  walked = [0]
   for block in blocks:
     facts = membership.get(block.role_uri, [])
     if not facts:
       continue
     # The layout the workbook draws: a roll-forward's opening balance in the
     # column it opens, a negated line marked for the writer to reverse.
-    pivot = pivot_section(model, block, facts, periods)
+    pivot = pivot_section(model, block, facts, periods, walked=walked)
     rows = pivot.rows[:MAX_ROWS]
     truncated = len(pivot.rows) > MAX_ROWS
     columns = pivot.columns[:MAX_COLUMNS]
