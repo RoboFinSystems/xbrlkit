@@ -17,6 +17,8 @@ import json
 from datetime import date
 from typing import Any
 
+import pytest
+
 from xbrlkit.model import (
   Arc,
   Concept,
@@ -31,6 +33,7 @@ from xbrlkit.model import (
   XbrlModel,
 )
 from xbrlkit.deserialize import from_tavi_json, from_tavi_report
+from xbrlkit.namespaces import HOLON_VOCAB, TAVI_REPORT_BASE
 from xbrlkit.serialize import to_tavi, to_tavi_report
 from xbrlkit.serialize.tavi import (
   DOCTYPE_COMPILED,
@@ -788,6 +791,193 @@ def test_members_keep_their_domain_outside_a_cube() -> None:
       {"name": "us-gaap:Canada", "domainClasses": ["us-gaap:SegmentDomain"]},
       {"name": "us-gaap:NorthAmerica", "domainClasses": ["us-gaap:SegmentDomain"]},
     ]
+
+
+DIM = "http://xbrl.org/int/dim/arcrole"
+
+
+def _with_shared_element(*, in_cube: bool) -> XbrlModel:
+  """NorthAmerica is a member on SegmentAxis and the domain of OtherAxis."""
+  model = _model()
+  definition = next(n for n in model.networks if n.kind == "definition")
+  for name in ("NorthAmerica", "Canada"):
+    qname = f"us-gaap:{name}"
+    model.concepts[qname] = Concept(
+      qname=qname, namespace=US_GAAP, name=name, is_domain_member=True
+    )
+  pairs = [
+    ("SegmentTable", "OtherAxis", "hypercube-dimension"),
+    ("OtherAxis", "NorthAmerica", "dimension-domain"),
+    ("NorthAmerica", "Canada", "domain-member"),
+    ("OtherAxis", "NorthAmerica", "dimension-default"),
+  ]
+  definition.arcs += [
+    Arc(
+      from_qname=f"us-gaap:{source}",
+      to_qname=f"us-gaap:{target}",
+      arcrole=f"{DIM}/{arcrole}",
+    )
+    for source, target, arcrole in pairs
+    if in_cube or arcrole != "hypercube-dimension"
+  ]
+  return model
+
+
+def _object_names(report: dict[str, Any]) -> list[str]:
+  return [
+    str(obj["name"])
+    for value in report.values()
+    if isinstance(value, list)
+    for obj in value
+    if isinstance(obj, dict) and "name" in obj
+  ]
+
+
+@pytest.mark.parametrize("in_cube", [True, False])
+def test_an_element_that_is_a_domain_and_a_member_is_written_once(
+  in_cube: bool,
+) -> None:
+  """Section 3.3: two objects cannot share a name (oimte:duplicateObjects)."""
+  document, gaps = to_tavi_report(_with_shared_element(in_cube=in_cube))
+  report = document["xbrlModel"]
+  names = _object_names(report)
+  assert len(names) == len(set(names))
+  assert gaps.ambiguities_arising["domain-also-member"] is True
+
+  # It stays a member, of its own class too, and the class gets a name of ours.
+  members = {m["name"]: m.get("domainClasses") for m in report["members"]}
+  assert members["us-gaap:NorthAmerica"] == [
+    "rpt:domain-class-0",
+    "us-gaap:SegmentDomain",
+  ]
+  assert "rpt:domain-class-0" in members["us-gaap:Canada"]
+  assert {
+    "name": "rpt:domain-class-0",
+    "allowedDomainItem": "xbrl:memberObject",
+    "properties": [{"property": "rs:domainElement", "value": "us-gaap:NorthAmerica"}],
+  } in report["domainClasses"]
+  assert "rs:domainElement" in {p["name"] for p in report["propertyTypes"]}
+  assert "rs" in document["documentInfo"]["namespaces"]
+  axes = {d["name"]: d["domainClass"] for d in report["dimensions"]}
+  assert axes == {
+    "us-gaap:OtherAxis": "rpt:domain-class-0",
+    "us-gaap:SegmentAxis": "us-gaap:SegmentDomain",
+  }
+
+
+def test_a_shared_element_keeps_both_domain_networks_valid() -> None:
+  """Section 5.8.3: every root is a domain class and no target is one."""
+  document, _ = to_tavi_report(_with_shared_element(in_cube=True))
+  report = document["xbrlModel"]
+  classes = {c["name"] for c in report["domainClasses"]}
+  networks = {n["root"]: n["relationships"] for n in report["domainNetworks"]}
+  assert networks.keys() == classes
+  targets = {r["target"] for arcs in networks.values() for r in arcs}
+  assert targets.isdisjoint(classes)
+  assert networks["rpt:domain-class-0"] == [
+    {"source": "rpt:domain-class-0", "target": "us-gaap:NorthAmerica"},
+    {"source": "us-gaap:NorthAmerica", "target": "us-gaap:Canada"},
+  ]
+
+
+def test_a_shared_element_reads_back_as_the_axis_domain() -> None:
+  model = _with_shared_element(in_cube=True)
+  back = from_tavi_json(to_tavi(model))
+
+  def arcs(source: XbrlModel, arcrole: str) -> set[tuple[str, str]]:
+    return {
+      (arc.from_qname, arc.to_qname)
+      for network in source.networks
+      if network.kind == "definition"
+      for arc in network.arcs
+      if arc.arcrole == f"{DIM}/{arcrole}"
+    }
+
+  for arcrole in ("dimension-domain", "domain-member", "dimension-default"):
+    assert arcs(back, arcrole) == arcs(model, arcrole), arcrole
+  assert not [q for q in back.concepts if q.startswith("rpt:")]
+
+
+@pytest.mark.parametrize(
+  "local", ["domain-class-0", "cube-0", "domain-0", "group-0", "Report", "Own"]
+)
+def test_a_fact_id_does_not_repeat_a_name(local: str) -> None:
+  """Section 3.3, for the names this emitter gives and for a concept's own."""
+  model = _with_shared_element(in_cube=True)
+  model.concepts["rpt:Own"] = Concept(
+    qname="rpt:Own", namespace="http://example.com/own", name="Own"
+  )
+  model.facts[0].id = local
+  document, gaps = to_tavi_report(model)
+  report = document["xbrlModel"]
+  names = [report["name"], *_object_names(report)]
+  assert len(names) == len(set(names))
+  assert gaps.renamed_facts == 1
+
+
+@pytest.mark.parametrize("kind", ["concept", "unit", "datatype"])
+def test_an_added_domain_class_takes_a_free_name(kind: str) -> None:
+  model = _with_shared_element(in_cube=True)
+  own = "rpt:domain-class-0"
+  if kind == "concept":
+    model.concepts[own] = Concept(
+      qname=own, namespace="http://example.com/own", name="own"
+    )
+  elif kind == "unit":
+    model.units.append(Unit(id="u-own", measure=own))
+  else:
+    model.concepts["us-gaap:Cash"].item_type = "domain-class-0"
+    model.concepts["us-gaap:Cash"].item_type_qname = own
+    model.concepts[
+      "us-gaap:Cash"
+    ].item_type_namespace = f"{TAVI_REPORT_BASE}/{model.filing.accession}"
+    model.concepts["us-gaap:Cash"].base_xsd_type = "decimal"
+  report = to_tavi_report(model)[0]["xbrlModel"]
+  names = _object_names(report)
+  assert own in names
+  assert len(names) == len(set(names))
+  assert "rpt:domain-class-1" in {c["name"] for c in report["domainClasses"]}
+
+
+def test_a_filing_may_use_the_rs_prefix_itself() -> None:
+  model = _with_shared_element(in_cube=True)
+  model.concepts["rs:Own"] = Concept(
+    qname="rs:Own", namespace="http://example.com/own", name="Own"
+  )
+  document, _ = to_tavi_report(model)
+  namespaces = document["documentInfo"]["namespaces"]
+  assert namespaces["rs"] == "http://example.com/own"
+  assert namespaces["rs1"] == HOLON_VOCAB
+  assert "rs1:domainElement" in {
+    p["name"] for p in document["xbrlModel"]["propertyTypes"]
+  }
+  back = from_tavi_json(json.dumps(document, default=str))
+  assert ("us-gaap:OtherAxis", "us-gaap:NorthAmerica") in {
+    (arc.from_qname, arc.to_qname) for n in back.networks for arc in n.arcs
+  }
+
+
+@pytest.mark.parametrize("local", ["domain-class-sales", "domain-class-0"])
+def test_a_filings_own_domain_is_read_back_whatever_its_name(local: str) -> None:
+  """The reader goes by the property on the class, not by how it is named."""
+  own = f"rpt:{local}"
+  model = _model()
+  for network in model.networks:
+    for arc in network.arcs:
+      if arc.from_qname == "us-gaap:SegmentDomain":
+        arc.from_qname = own
+      if arc.to_qname == "us-gaap:SegmentDomain":
+        arc.to_qname = own
+  back = from_tavi_json(to_tavi(model))
+  arcs = {(a.from_qname, a.to_qname) for n in back.networks for a in n.arcs}
+  assert {("us-gaap:SegmentAxis", own), (own, "us-gaap:NorthAmerica")} <= arcs
+  assert back.concepts[own].is_domain_member
+
+
+def test_no_class_is_named_when_no_element_is_shared() -> None:
+  document, gaps = to_tavi_report(_model())
+  assert document["xbrlModel"]["domainClasses"] == [{"name": "us-gaap:SegmentDomain"}]
+  assert gaps.ambiguities_arising["domain-also-member"] is False
 
 
 def test_missing_domain_class_ambiguity() -> None:
