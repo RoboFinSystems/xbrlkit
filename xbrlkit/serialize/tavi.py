@@ -857,7 +857,12 @@ def _dimensional(model: XbrlModel) -> Dimensional:
     model.concepts.keys()
     | out.claimed
     | {_unit_qname(unit.measure) for unit in model.units}
-    | {concept.item_type_qname for concept in model.concepts.values()}
+    # A datatype in the report's namespace is written under the report prefix.
+    | {
+      f"{REPORT_PREFIX}:{concept.item_type.split(':', 1)[-1]}"
+      for concept in model.concepts.values()
+      if concept.item_type
+    }
   )
   free_names = (
     name

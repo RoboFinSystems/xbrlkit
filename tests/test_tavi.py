@@ -915,7 +915,7 @@ def test_a_fact_id_does_not_repeat_a_name(local: str) -> None:
   assert gaps.renamed_facts == 1
 
 
-@pytest.mark.parametrize("kind", ["concept", "unit", "datatype"])
+@pytest.mark.parametrize("kind", ["concept", "unit", "datatype", "alias", "no-qname"])
 def test_an_added_domain_class_takes_a_free_name(kind: str) -> None:
   model = _with_shared_element(in_cube=True)
   own = "rpt:domain-class-0"
@@ -927,7 +927,12 @@ def test_an_added_domain_class_takes_a_free_name(kind: str) -> None:
     model.units.append(Unit(id="u-own", measure=own))
   else:
     model.concepts["us-gaap:Cash"].item_type = "domain-class-0"
-    model.concepts["us-gaap:Cash"].item_type_qname = own
+    # The written name takes the report prefix, whatever the filing's own is.
+    model.concepts["us-gaap:Cash"].item_type_qname = {
+      "datatype": own,
+      "alias": "other:domain-class-0",
+      "no-qname": None,
+    }[kind]
     model.concepts[
       "us-gaap:Cash"
     ].item_type_namespace = f"{TAVI_REPORT_BASE}/{model.filing.accession}"
