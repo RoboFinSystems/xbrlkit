@@ -81,6 +81,7 @@ ROLES_FILTERED = {
 _DEI_FISCAL_YEAR = "dei:DocumentFiscalYearFocus"
 _DEI_FISCAL_PERIOD = "dei:DocumentFiscalPeriodFocus"
 _DEI_FISCAL_YEAR_END = "dei:CurrentFiscalYearEndDate"
+_DEI_PERIOD_END = "dei:DocumentPeriodEndDate"
 
 # Concept local names (start, end) under which a filing states the period of
 # the context they sit in. The Indian exchanges' results taxonomies report
@@ -89,6 +90,42 @@ _DEI_FISCAL_YEAR_END = "dei:CurrentFiscalYearEndDate"
 _REPORTING_PERIOD_FACTS = (
   ("DateOfStartOfReportingPeriod", "DateOfEndOfReportingPeriod"),
 )
+
+# Concept local names under which the same taxonomies state what the filing as a
+# whole covers. They have no ``dei`` cover page.
+_PERIOD_START_FACT = "DateOfStartOfReportingPeriod"
+_PERIOD_END_FACT = "DateOfEndOfReportingPeriod"
+_FINANCIAL_YEAR_END_FACT = "DateOfEndOfFinancialYear"
+_REPORTING_QUARTER_FACT = "ReportingQuarter"
+_FILING_PERIOD_FACTS = frozenset(
+  (
+    _PERIOD_START_FACT,
+    _PERIOD_END_FACT,
+    _FINANCIAL_YEAR_END_FACT,
+    _REPORTING_QUARTER_FACT,
+  )
+)
+# Every value the 2025 and 2026 integrated filing taxonomies allow for
+# ``ReportingQuarter``. The older results taxonomies leave it free text and the
+# filings use the same words.
+_REPORTING_QUARTERS = {
+  "first quarter": "Q1",
+  "second quarter": "Q2",
+  "third quarter": "Q3",
+  "fourth quarter": "Q4",
+  "yearly": "FY",
+}
+# ``Half yearly`` names no half, and some filers write it for one quarter, so the
+# reported period's dates say what it is.
+_HALF_YEARLY = "half yearly"
+_QUARTER_DAYS = 91
+_HALF_YEAR_DAYS = 183
+# Covers months of unequal length, leap days and a date a few days off a month
+# end, and stays well short of the next month end.
+_PERIOD_TOLERANCE_DAYS = 7
+# The context of the column a results filing reports; ``FourD`` is the year to
+# date beside it.
+_REPORTED_CONTEXT = "OneD"
 
 # A context id ``Four<X>D``; its quarter sibling, if any, is ``One<X>D``.
 _FOUR_D_CONTEXT = re.compile(r"^Four(.+)D$")
@@ -131,6 +168,8 @@ def to_xbrl_model(
   fiscal_year_focus: str | None = None
   fiscal_period_focus: str | None = None
   fiscal_year_end_month: str | None = None
+  # Concept local name -> context id -> the values stated there.
+  stated_period: dict[str, dict[str, set[str]]] = {}
 
   tally = _ParseTally()
   rebuilt_contexts = _recoverable_contexts(mx, main_cik)
@@ -218,6 +257,12 @@ def to_xbrl_model(
     undeclared: list[tuple[str, str | None]] = []
     dims = [] if rebuilt else _make_dims(context, mx, concepts, namespaces, undeclared)
     tally.undeclared_members(undeclared)
+    local_name = concept.qname.localName
+    if local_name in _FILING_PERIOD_FACTS and (rebuilt or not context.qnameDims):
+      text = _text(raw_value)
+      if text is not None:
+        by_context = stated_period.setdefault(local_name, {})
+        by_context.setdefault(context_id or "", set()).add(text)
     source_hash = _md5(f)
     if rebuilt:
       source_hash = _orphan_hash(f, source_hash, context_id, unit_ref)
@@ -258,11 +303,39 @@ def to_xbrl_model(
   networks = _make_networks(mx, concepts, namespaces, validation_networks)
   _mark_domain_members(concepts, facts, networks)
 
+  # The filing's own period facts fill only what no other source has set. A usable
+  # ``dei`` period end is left to the reader of the cover page.
+  dei_period_end = any(
+    fact.concept_qname == _DEI_PERIOD_END
+    and not fact.dims
+    and _iso_date(fact.value_str) is not None
+    for fact in facts
+  )
+  period_end = _iso_date(_stated_value(stated_period, _PERIOD_END_FACT))
+  year_end = _iso_date(_stated_value(stated_period, _FINANCIAL_YEAR_END_FACT))
+  quarter = _stated_value(stated_period, _REPORTING_QUARTER_FACT)
   updated_filing = filing.model_copy(
     update={
-      "fiscal_year_focus": fiscal_year_focus or filing.fiscal_year_focus,
-      "fiscal_period_focus": fiscal_period_focus or filing.fiscal_period_focus,
-      "fiscal_year_end_month": (fiscal_year_end_month or filing.fiscal_year_end_month),
+      "report_date": filing.report_date or (None if dei_period_end else period_end),
+      "fiscal_year_focus": (
+        fiscal_year_focus
+        or filing.fiscal_year_focus
+        or (str(year_end.year) if year_end else None)
+      ),
+      "fiscal_period_focus": (
+        fiscal_period_focus
+        or filing.fiscal_period_focus
+        or (
+          _half_yearly_period(stated_period, year_end)
+          if (quarter or "").lower() == _HALF_YEARLY
+          else _REPORTING_QUARTERS.get((quarter or "").lower())
+        )
+      ),
+      "fiscal_year_end_month": (
+        fiscal_year_end_month
+        or filing.fiscal_year_end_month
+        or (f"{year_end.month:02d}" if year_end else None)
+      ),
       "taxonomy_namespaces": sorted(set(filing.taxonomy_namespaces) | namespaces),
       "extension_namespace": filing.extension_namespace or _extension_namespace(mx),
     }
@@ -467,6 +540,75 @@ def _describe_report(report: ParseReport) -> str:
       + ")"
     )
   return "; ".join(parts)
+
+
+def _stated_value(
+  stated: dict[str, dict[str, set[str]]], local_name: str
+) -> str | None:
+  """The one value the filing states for ``local_name``, or ``None``.
+
+  The reported column's (``OneD``) wins. Without one, every context that states
+  it must agree; otherwise there is no telling which is the filing's.
+  """
+  by_context = stated.get(local_name, {})
+  values = by_context.get(_REPORTED_CONTEXT) or set().union(*by_context.values())
+  return next(iter(values)) if len(values) == 1 else None
+
+
+def _reported_period(
+  stated: dict[str, dict[str, set[str]]],
+) -> tuple[date, date] | None:
+  """The start and end of the period the filing reports, or ``None``.
+
+  Both dates come from one context. The reported column's (``OneD``) wins, and
+  is never completed from another. Without it, every context that states either
+  date must state the same two.
+  """
+  starts = stated.get(_PERIOD_START_FACT, {})
+  ends = stated.get(_PERIOD_END_FACT, {})
+  contexts = starts.keys() | ends.keys()
+  if _REPORTED_CONTEXT in contexts:
+    contexts = {_REPORTED_CONTEXT}
+  periods: set[tuple[str, str]] = set()
+  for context_id in contexts:
+    start, end = starts.get(context_id, set()), ends.get(context_id, set())
+    if len(start) != 1 or len(end) != 1:
+      return None
+    periods.add((next(iter(start)), next(iter(end))))
+  if len(periods) != 1:
+    return None
+  first, last = (_iso_date(value) for value in periods.pop())
+  return (first, last) if first and last else None
+
+
+def _about(days: int, expected: int) -> bool:
+  return abs(days - expected) <= _PERIOD_TOLERANCE_DAYS
+
+
+def _half_yearly_period(
+  stated: dict[str, dict[str, set[str]]], year_end: date | None
+) -> str | None:
+  """The fiscal period of a filing that calls its period half yearly.
+
+  Six months are ``H1`` or ``H2`` and three months are a quarter, placed by how
+  far the period ends before the financial year does. ``None`` for any other
+  length or place, or without the dates to tell.
+  """
+  period = _reported_period(stated)
+  if period is None or year_end is None:
+    return None
+  start, end = period
+  length = (end - start).days + 1
+  to_year_end = (year_end - end).days
+  if _about(length, _HALF_YEAR_DAYS):
+    places = {"H1": _HALF_YEAR_DAYS, "H2": 0}
+  elif _about(length, _QUARTER_DAYS):
+    places = {"Q1": 274, "Q2": _HALF_YEAR_DAYS, "Q3": _QUARTER_DAYS, "Q4": 0}
+  else:
+    return None
+  return next(
+    (name for name, days in places.items() if _about(to_year_end, days)), None
+  )
 
 
 def _recoverable_contexts(mx: ModelXbrl, filing_id: str) -> dict[str, _RebuiltContext]:

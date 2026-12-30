@@ -112,9 +112,19 @@ Two things that go wrong here:
   the quarter's. Nothing in that one filing shows it; only the company's second
   filing for the quarter does. When a period matters, compare the company's
   filings for it, and do not call a period verified because the dates agree.
-- **The receipt may not name the company.** A results filing carries no cover
-  page, so the entity and form can be empty. Take the company's name from the
-  user or from the filing's own facts, and say which.
+- **`fiscal_year` is the year the fiscal year ends in.** `period_end`,
+  `fiscal_year`, `fiscal_period` and `fiscal_year_end_month` come from the
+  filing's own date facts. `2026` is what Indian filers write as FY2025-26; say
+  it their way in the answer. A filing that calls its period "Half yearly" is
+  read by the length of the reported period: `H1` or `H2` for about six months,
+  the quarter (`Q2` for September with a March year end) for about three, which
+  the older results filings report under those words. A named quarter stays as
+  written even when the dates disagree, so still read the column's own period. An
+  empty field means the filing does not state it or its dates do not settle it.
+- **The receipt may not name the company or the form.** A results filing carries
+  no cover page and NSE gives it no form type, so the entity and form can be
+  empty. Take the company's name from the user or from the filing's own facts,
+  and say which.
 - **Amounts are as filed.** Check the unit and any rounding the filing declares
   before quoting a figure.
 

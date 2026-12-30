@@ -39,6 +39,7 @@ from xbrlkit.config import CONFIG, Config
 from xbrlkit.model import (
   Arc,
   Concept,
+  FilingMeta,
   Network,
   ParseReport,
   Period,
@@ -849,6 +850,7 @@ def describe_filing(
       "fiscal_year": filing.fiscal_year_focus,
       "fiscal_period": filing.fiscal_period_focus,
       "fiscal_year_end_month": filing.fiscal_year_end_month,
+      **_fiscal_year_note(filing, idx),
       "inline_xbrl": filing.is_inline_xbrl,
       # A published Tavi or holon names no primary document; the document
       # fetched beside it does.
@@ -917,6 +919,25 @@ def describe_filing(
     },
     "next": _next_steps(lf, exhibits_readable),
   }
+
+
+def _fiscal_year_note(filing: FilingMeta, idx: Index) -> dict[str, str]:
+  """What ``fiscal_year`` means, for a filer who names the year by both ends."""
+  states_financial_year = any(
+    qname.rpartition(":")[2] == "DateOfEndOfFinancialYear" for qname in idx.by_concept
+  )
+  if not filing.fiscal_year_focus or not states_financial_year:
+    return {}
+  note = (
+    "fiscal_year is the year the fiscal year ends in, as EDGAR counts it: "
+    "2026 for what an Indian filer writes as FY2025-26."
+  )
+  if filing.fiscal_period_focus in ("H1", "H2"):
+    note += (
+      " A fiscal_period of H1 or H2 is a six-month period, the first or second "
+      "half of that fiscal year."
+    )
+  return {"fiscal_year_note": note}
 
 
 def _describe_missing(missing: MissingTaxonomy) -> dict[str, Any]:
