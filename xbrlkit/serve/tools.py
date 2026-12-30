@@ -928,13 +928,16 @@ def _fiscal_year_note(filing: FilingMeta, idx: Index) -> dict[str, str]:
   )
   if not filing.fiscal_year_focus or not states_financial_year:
     return {}
-  return {
-    "fiscal_year_note": (
-      "fiscal_year is the year the fiscal year ends in, as EDGAR counts it: "
-      "2026 for what an Indian filer writes as FY2025-26. A fiscal_period of H1 "
-      "is a filing that calls its own period half yearly."
+  note = (
+    "fiscal_year is the year the fiscal year ends in, as EDGAR counts it: "
+    "2026 for what an Indian filer writes as FY2025-26."
+  )
+  if filing.fiscal_period_focus in ("H1", "H2"):
+    note += (
+      " A fiscal_period of H1 or H2 is a six-month period, the first or second "
+      "half of that fiscal year."
     )
-  }
+  return {"fiscal_year_note": note}
 
 
 def _describe_missing(missing: MissingTaxonomy) -> dict[str, Any]:
