@@ -478,6 +478,13 @@ def test_a_period_of_another_length_or_place_is_not_named(
   assert filing.fiscal_period_focus is None
 
 
+def test_the_year_to_date_beside_it_does_not_change_a_half_yearly_quarter(
+  tmp_path: Path,
+):
+  body = QUARTER + YEAR_TO_DATE + _cover("Half yearly") + REVENUE
+  assert _filing(tmp_path, body).fiscal_period_focus == "Q2"
+
+
 _START = _text("DateOfStartOfReportingPeriod", "OneD", "2025-07-01")
 _END = _text("DateOfEndOfReportingPeriod", "OneD", "2025-09-30")
 
