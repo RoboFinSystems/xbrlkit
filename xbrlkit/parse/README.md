@@ -119,12 +119,22 @@ covered:
 | `report_date` | `DateOfEndOfReportingPeriod` | the date |
 | `fiscal_year_focus` | `DateOfEndOfFinancialYear` | its year: `2026` for FY2025-26, the convention EDGAR uses |
 | `fiscal_year_end_month` | `DateOfEndOfFinancialYear` | its month, `03` |
-| `fiscal_period_focus` | `ReportingQuarter` | First to Fourth quarter `Q1` to `Q4`, Half yearly `H1`, Yearly `FY` |
+| `fiscal_period_focus` | `ReportingQuarter` | First to Fourth quarter `Q1` to `Q4`, Yearly `FY`, Half yearly by the period's dates (below) |
 
 - They fill only a field that EDGAR, filings.xbrl.org and `dei` left empty.
 - Only facts with no dimensions count. The `OneD` context, the column the filing
   reports, wins; without one, every context that states the fact must agree. A
   value that is missing, ambiguous or not in the table leaves the field empty.
+- `Half yearly` names no half, and some filers write it for one quarter, so
+  the length of the reported period decides, from
+  `DateOfStartOfReportingPeriod` and `DateOfEndOfReportingPeriod` of one
+  context. About six months is `H2` when it ends with the financial year and
+  `H1` when it ends six months before. About three months is the quarter its
+  distance to the year end gives (September is `Q2` for a March year end).
+  "About" is 7 days either way. Any other length or distance, a missing date
+  or no financial year end leaves the field empty. A `OneD` that states only
+  one of the two dates, or two values for one, is not completed from another
+  context. A named quarter stays as written, whatever the dates say.
 - `TypeOfReportingPeriod` is not used: the integrated filing taxonomies allow it
   only `Quarterly` and `Half Yearly`, so it never says a filing is annual.
 - `form` stays empty. The filings carry no form type.
