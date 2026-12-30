@@ -556,3 +556,22 @@ def test_a_named_quarter_keeps_its_words(tmp_path: Path):
     _column("OneD", "2025-04-01", "2025-09-30") + _cover("Second quarter") + REVENUE
   )
   assert _filing(tmp_path, body).fiscal_period_focus == "Q2"
+
+
+@pytest.mark.parametrize(
+  ("start", "end", "period", "explained"),
+  [
+    ("2025-04-01", "2025-09-30", "H1", True),
+    ("2025-10-01", "2026-03-31", "H2", True),
+    ("2025-07-01", "2025-09-30", "Q2", False),
+  ],
+)
+def test_the_note_explains_a_half_year_only_when_there_is_one(
+  tmp_path: Path, start: str, end: str, period: str, explained: bool
+):
+  loaded = _load(tmp_path, _half_yearly(start, end))
+  filing = tools.describe_filing(loaded)["filing"]
+  assert filing["fiscal_period"] == period
+  assert "FY2025-26" in filing["fiscal_year_note"]
+  assert ("H1" in filing["fiscal_year_note"]) is explained
+  assert ("H2" in filing["fiscal_year_note"]) is explained
