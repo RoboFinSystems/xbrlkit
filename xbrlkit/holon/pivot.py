@@ -225,10 +225,15 @@ def pivot_section(
     if fullest >= SPARSE_PERIOD_MIN_FULLEST:
       floor = max(SPARSE_PERIOD_FLOOR, fullest * SPARSE_PERIOD_SHARE)
       dense = lambda c: sum(density[i] for i in c.period_ids) >= floor  # noqa: E731
-      # A balance that closes a dropped period goes with it.
+      # Where a kept period and a dropped one end on the same day, the kept one
+      # holds that day's balances. Where only the dropped one does, a date dense
+      # by its own balances keeps a column.
       dropped_ends = {c.end for c in durations if not dense(c)}
       durations = [c for c in durations if dense(c)]
-      instants = [c for c in instants if dense(c) and c.end not in dropped_ends]
+      kept_ends = {c.end for c in durations}
+      instants = [
+        c for c in instants if dense(c) and c.end not in dropped_ends & kept_ends
+      ]
   skeleton = _walk(model, block, series, [0] if walked is None else walked)
   placed: set[str] = set()
 

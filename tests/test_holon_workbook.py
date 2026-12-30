@@ -300,6 +300,55 @@ def test_a_stray_comparative_gets_no_column_and_is_counted() -> None:
   assert kept.shown == kept.facts == 13
 
 
+def test_a_full_balance_date_outlives_the_sparse_period_ending_on_it() -> None:
+  """One movement dated on a year too thin for a column does not take the year-end
+  balances with it: they are as full as the comparative beside them."""
+  model = _statement_with_a_stray_date()
+  flow = _concept("Flow", is_numeric=True, item_type="monetaryItemType")
+  model.concepts[flow.qname] = flow
+  model.networks[0].arcs.append(
+    Arc(from_qname="us-gaap:BalanceSheetAbstract", to_qname=flow.qname, order=9.0)
+  )
+  model.periods.extend(p for p in _roll_forward().periods if p.id == FY)
+  model.facts.append(_fact("m0", "Flow", 3.0, FY))
+  section = _only(model)
+  assert [c.label for c in section.columns] == ["2024-12-31", "2023-12-31"]
+  assert _amounts(section)[-1] == ("Line5", [15.0, 10.0])
+  assert (section.facts, section.shown) == (14, 12)
+
+
+def test_a_balance_date_has_no_column_beside_the_period_that_holds_it() -> None:
+  """A quarter too thin for a column ends on the day the year does: the year
+  closes on those balances, and the date is not shown a second time."""
+  model = _statement_with_a_stray_date()
+  money = {"is_numeric": True, "item_type": "monetaryItemType"}
+  flows = [f"Flow{i}" for i in range(6)]
+  model.concepts.update(
+    (c.qname, c) for c in (_concept(name, **money) for name in flows)
+  )
+  model.networks[0].arcs.extend(
+    Arc(
+      from_qname="us-gaap:BalanceSheetAbstract",
+      to_qname=f"us-gaap:{name}",
+      order=10.0 + i,
+    )
+    for i, name in enumerate(flows)
+  )
+  model.periods.extend(p for p in _roll_forward().periods if p.id == FY)
+  model.periods.append(
+    Period(
+      id="Q4", period_type="duration", start=date(2024, 10, 1), end=date(2024, 12, 31)
+    )
+  )
+  model.facts.extend(_fact(f"m{i}", name, 1.0, FY) for i, name in enumerate(flows))
+  model.facts.append(_fact("q0", "Flow0", 0.5, "Q4"))
+  section = _only(model)
+  assert [c.label for c in section.columns] == [
+    "2024-01-01 to 2024-12-31",
+    "2023-12-31",
+  ]
+
+
 def test_a_period_keeps_its_balances_when_their_dates_are_sparse() -> None:
   """A cash flow statement: many movements in the year, and one balance on
   each of two dates. Neither date earns a column; both balances are shown."""
