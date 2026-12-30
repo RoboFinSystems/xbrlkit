@@ -93,11 +93,17 @@ _REPORTING_PERIOD_FACTS = (
 
 # Concept local names under which the same taxonomies state what the filing as a
 # whole covers. They have no ``dei`` cover page.
+_PERIOD_START_FACT = "DateOfStartOfReportingPeriod"
 _PERIOD_END_FACT = "DateOfEndOfReportingPeriod"
 _FINANCIAL_YEAR_END_FACT = "DateOfEndOfFinancialYear"
 _REPORTING_QUARTER_FACT = "ReportingQuarter"
 _FILING_PERIOD_FACTS = frozenset(
-  (_PERIOD_END_FACT, _FINANCIAL_YEAR_END_FACT, _REPORTING_QUARTER_FACT)
+  (
+    _PERIOD_START_FACT,
+    _PERIOD_END_FACT,
+    _FINANCIAL_YEAR_END_FACT,
+    _REPORTING_QUARTER_FACT,
+  )
 )
 # Every value the 2025 and 2026 integrated filing taxonomies allow for
 # ``ReportingQuarter``. The older results taxonomies leave it free text and the
@@ -107,9 +113,16 @@ _REPORTING_QUARTERS = {
   "second quarter": "Q2",
   "third quarter": "Q3",
   "fourth quarter": "Q4",
-  "half yearly": "H1",
   "yearly": "FY",
 }
+# ``Half yearly`` names no half, and some filers write it for one quarter, so the
+# reported period's dates say what it is.
+_HALF_YEARLY = "half yearly"
+_QUARTER_DAYS = 91
+_HALF_YEAR_DAYS = 183
+# Covers months of unequal length, leap days and a date a few days off a month
+# end, and stays well short of the next month end.
+_PERIOD_TOLERANCE_DAYS = 7
 # The context of the column a results filing reports; ``FourD`` is the year to
 # date beside it.
 _REPORTED_CONTEXT = "OneD"
@@ -312,7 +325,11 @@ def to_xbrl_model(
       "fiscal_period_focus": (
         fiscal_period_focus
         or filing.fiscal_period_focus
-        or _REPORTING_QUARTERS.get((quarter or "").lower())
+        or (
+          _half_yearly_period(stated_period, year_end)
+          if (quarter or "").lower() == _HALF_YEARLY
+          else _REPORTING_QUARTERS.get((quarter or "").lower())
+        )
       ),
       "fiscal_year_end_month": (
         fiscal_year_end_month
@@ -536,6 +553,62 @@ def _stated_value(
   by_context = stated.get(local_name, {})
   values = by_context.get(_REPORTED_CONTEXT) or set().union(*by_context.values())
   return next(iter(values)) if len(values) == 1 else None
+
+
+def _reported_period(
+  stated: dict[str, dict[str, set[str]]],
+) -> tuple[date, date] | None:
+  """The start and end of the period the filing reports, or ``None``.
+
+  Both dates come from one context. The reported column's (``OneD``) wins, and
+  is never completed from another. Without it, every context that states either
+  date must state the same two.
+  """
+  starts = stated.get(_PERIOD_START_FACT, {})
+  ends = stated.get(_PERIOD_END_FACT, {})
+  contexts = starts.keys() | ends.keys()
+  if _REPORTED_CONTEXT in contexts:
+    contexts = {_REPORTED_CONTEXT}
+  periods: set[tuple[str, str]] = set()
+  for context_id in contexts:
+    start, end = starts.get(context_id, set()), ends.get(context_id, set())
+    if len(start) != 1 or len(end) != 1:
+      return None
+    periods.add((next(iter(start)), next(iter(end))))
+  if len(periods) != 1:
+    return None
+  first, last = (_iso_date(value) for value in periods.pop())
+  return (first, last) if first and last else None
+
+
+def _about(days: int, expected: int) -> bool:
+  return abs(days - expected) <= _PERIOD_TOLERANCE_DAYS
+
+
+def _half_yearly_period(
+  stated: dict[str, dict[str, set[str]]], year_end: date | None
+) -> str | None:
+  """The fiscal period of a filing that calls its period half yearly.
+
+  Six months are ``H1`` or ``H2`` and three months are a quarter, placed by how
+  far the period ends before the financial year does. ``None`` for any other
+  length or place, or without the dates to tell.
+  """
+  period = _reported_period(stated)
+  if period is None or year_end is None:
+    return None
+  start, end = period
+  length = (end - start).days + 1
+  to_year_end = (year_end - end).days
+  if _about(length, _HALF_YEAR_DAYS):
+    places = {"H1": _HALF_YEAR_DAYS, "H2": 0}
+  elif _about(length, _QUARTER_DAYS):
+    places = {"Q1": 274, "Q2": _HALF_YEAR_DAYS, "Q3": _QUARTER_DAYS, "Q4": 0}
+  else:
+    return None
+  return next(
+    (name for name, days in places.items() if _about(to_year_end, days)), None
+  )
 
 
 def _recoverable_contexts(mx: ModelXbrl, filing_id: str) -> dict[str, _RebuiltContext]:
