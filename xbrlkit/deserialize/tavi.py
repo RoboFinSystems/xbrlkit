@@ -58,6 +58,7 @@ from ..model import (
 )
 from ..namespaces import HOLON_VOCAB, PROV_VOCAB, TAVI_REPORT_BASE
 from ..serialize.tavi import (
+  DOMAIN_ELEMENT_PROPERTY,
   PROVENANCE_PROPERTIES,
   REPORT_PREFIX,
   REPORT_PROPERTIES,
@@ -229,10 +230,11 @@ def _read(document: Mapping[str, Any]) -> tuple[XbrlModel, ImportGaps]:
     gaps.missing.append("the group tree (sections are re-read from the role titles)")
 
   entity = _entity(xbrl_model, namespaces)
-  concepts = _concepts(xbrl_model, namespaces, gaps)
+  stand_ins = _stand_in_classes(xbrl_model, namespaces)
+  concepts = _concepts(xbrl_model, namespaces, gaps, stand_ins)
   _apply_labels(xbrl_model, concepts, entity, _entity_sqname(xbrl_model), gaps)
   networks = _networks(xbrl_model, namespaces)
-  networks.extend(_definition_networks(xbrl_model, networks, concepts))
+  networks.extend(_definition_networks(xbrl_model, networks, concepts, stand_ins))
   facts, periods, units = _facts(xbrl_model, concepts, entity, namespaces, gaps)
   _mark_text_facts(concepts, facts)
   filing = _filing(document, xbrl_model, namespaces, entity, facts, concepts)
@@ -348,8 +350,28 @@ def _cover_facts(facts: Sequence[XbrlFact]) -> dict[str, str]:
 # -- concepts and labels ---------------------------------------------------------
 
 
+def _stand_in_classes(
+  xbrl_model: Mapping[str, Any], namespaces: Mapping[str, str]
+) -> dict[str, str]:
+  """The domain classes the emitter named, each with the element it stands in for.
+
+  An element that is a member too cannot also be a domain class in Tavi, so
+  the emitter adds a class and records the element on it.
+  """
+  found: dict[str, str] = {}
+  for entry in _sequence(xbrl_model.get("domainClasses")):
+    obj = _mapping(entry)
+    element = _report_property(obj, DOMAIN_ELEMENT_PROPERTY, namespaces)
+    if isinstance(element, str) and element:
+      found[str(obj.get("name", ""))] = element
+  return found
+
+
 def _concepts(
-  xbrl_model: Mapping[str, Any], namespaces: Mapping[str, str], gaps: ImportGaps
+  xbrl_model: Mapping[str, Any],
+  namespaces: Mapping[str, str],
+  gaps: ImportGaps,
+  stand_ins: Mapping[str, str],
 ) -> dict[str, Concept]:
   """Every named object that was an ``<xs:element>`` before Tavi split them.
 
@@ -381,6 +403,8 @@ def _concepts(
       continue
     concepts[qname] = _bare(qname, namespaces, is_abstract=True, is_dimension_item=True)
     domain = obj.get("domainClass")
+    if isinstance(domain, str):
+      domain = stand_ins.get(domain, domain)
     if isinstance(domain, str) and domain and domain not in concepts:
       concepts[domain] = _bare(
         domain, namespaces, is_abstract=True, is_domain_member=True
@@ -391,6 +415,8 @@ def _concepts(
   for key in ("domainClasses", "members"):
     for entry in _sequence(xbrl_model.get(key)):
       qname = str(_mapping(entry).get("name", ""))
+      if key == "domainClasses":
+        qname = stand_ins.get(qname, qname)
       if qname and qname not in concepts:
         concepts[qname] = _bare(
           qname, namespaces, is_abstract=True, is_domain_member=True
@@ -660,6 +686,7 @@ def _definition_networks(
   xbrl_model: Mapping[str, Any],
   networks: Sequence[Network],
   concepts: dict[str, Concept],
+  stand_ins: Mapping[str, str],
 ) -> list[Network]:
   """The definition linkbase, rebuilt from the cubes that replaced it.
 
@@ -745,13 +772,17 @@ def _definition_networks(
       root = domain_network.get("root") if domain_network else None
       if not isinstance(root, str):
         continue  # a typed axis: no domain element to walk
+      relationships = [
+        _mapping(entry) for entry in _sequence(domain_network.get("relationships"))
+      ]
+      if root in stand_ins:
+        # The arc from the class to its element is the emitter's, not the filing's.
+        relationships = [r for r in relationships if r.get("source") != root]
+        root = stand_ins[root]
       arcs.append(
         Arc(from_qname=axis_name, to_qname=root, arcrole=DIM_DIMENSION_DOMAIN)
       )
-      for position, entry in enumerate(
-        _sequence(domain_network.get("relationships")), 1
-      ):
-        relationship = _mapping(entry)
+      for position, relationship in enumerate(relationships, 1):
         source, target = relationship.get("source"), relationship.get("target")
         if isinstance(source, str) and isinstance(target, str):
           arcs.append(

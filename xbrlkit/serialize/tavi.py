@@ -50,6 +50,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import count
 
 from ..model import Arc, Concept, FactProvenance, Network, Period, XbrlFact, XbrlModel
 from ..namespaces import HOLON_VOCAB, PROV_VOCAB, TAVI_REPORT_BASE
@@ -405,6 +406,23 @@ SPEC_AMBIGUITIES: tuple[dict[str, str], ...] = (
     ),
     "choice": "Omit domainClass when the axis has no declared domain.",
   },
+  {
+    "id": "domain-also-member",
+    "where": "sections 5.6.2, 5.7.1 and 5.8.3 vs. XBRL Dimensions 1.0",
+    "issue": (
+      "XBRL Dimensions lets one element be the domain of one axis and a member "
+      "of another. The draft gives every object a unique name "
+      "(oimte:duplicateObjects), requires a dimension's domainClass and a "
+      "domain network's root to be domain classes, and forbids a domain class "
+      "as a relationship target (oimte:invalidDomainRelationshipTarget), so "
+      "neither object type can stand for the element in both places."
+    ),
+    "choice": (
+      "the element is a member, which is what a fact can report; the axis it is "
+      "the domain of gets a domain class named by this emitter, with the "
+      "element as that class's only child and in its rs:domainElement property."
+    ),
+  },
 )
 
 
@@ -424,8 +442,9 @@ def _ambiguities_arising(model: XbrlModel, dimensional: Dimensional) -> dict[str
   """Which SPEC_AMBIGUITIES this document forces a decision on.
 
   Most arise on every document by construction (a namespace is bound, a
-  period literal is written). Label roles, language case and dimensions
-  without a domain class depend on the filing. Entries absent here arise.
+  period literal is written). Label roles, language case, dimensions without
+  a domain class and elements that are both domain and member depend on the
+  filing. Entries absent here arise.
   """
   roles = {
     label.role
@@ -440,6 +459,7 @@ def _ambiguities_arising(model: XbrlModel, dimensional: Dimensional) -> dict[str
     "missing-domain-class": any(
       "domainClass" not in axis for axis in dimensional.dimensions
     ),
+    "domain-also-member": bool(dimensional.stand_in_classes),
   }
 
 
@@ -536,13 +556,18 @@ def to_tavi_report(
   multi_section = any(len(names) > 1 for names in fact_groups.values())
   if multi_section:
     namespaces.setdefault("rs", HOLON_VOCAB)
+  domain_element = _name_domain_elements(dimensional, namespaces)
   gaps.ambiguities_arising = _ambiguities_arising(model, dimensional)
 
   xbrl_model: dict[str, object] = {
     "name": f"{REPORT_PREFIX}:Report",
     "modelType": "xbrl:report",
     "properties": _model_properties(model),
-    "propertyTypes": _property_types(model, sections=multi_section),
+    "propertyTypes": _property_types(
+      model,
+      sections=multi_section,
+      domain_element=domain_element,
+    ),
     "entities": _entities(model),
     "units": _units(model),
     "dataTypes": datatypes,
@@ -560,8 +585,10 @@ def to_tavi_report(
     "groups": groups,
     "groupContents": group_contents,
     "groupTree": group_tree,
-    "facts": _facts(model, gaps, dimensional, fact_groups),
   }
+  xbrl_model["facts"] = _facts(
+    model, gaps, dimensional, fact_groups, taken=_object_names(xbrl_model)
+  )
   if group_tree is None:
     del xbrl_model["groupTree"]
 
@@ -578,6 +605,40 @@ def to_tavi_report(
     "xbrlModel": {k: v for k, v in xbrl_model.items() if v},
   }
   return document, gaps
+
+
+def _object_names(xbrl_model: dict[str, object]) -> set[str]:
+  """Every name in the model so far (section 3.3: a name is given once)."""
+  names = {str(xbrl_model["name"])}
+  for value in xbrl_model.values():
+    for obj in value if isinstance(value, list) else [value]:
+      if isinstance(obj, dict) and "name" in obj:
+        names.add(str(obj["name"]))
+  return names
+
+
+def _name_domain_elements(
+  dimensional: Dimensional, namespaces: dict[str, str]
+) -> str | None:
+  """Write on each stand-in class the element it stands in for, and return the
+  property's name, or ``None`` when there is no such class.
+
+  A filing can use the ``rs`` prefix for a namespace of its own, so the
+  property takes the prefix the vocabulary is bound to, or the next free one.
+  """
+  if not dimensional.stand_in_classes:
+    return None
+  prefix = next((p for p, uri in namespaces.items() if uri == HOLON_VOCAB), None)
+  if prefix is None:
+    free = (f"rs{n or ''}" for n in count())
+    prefix = next(p for p in free if p not in namespaces)
+    namespaces[prefix] = HOLON_VOCAB
+  property_name = f"{prefix}:{DOMAIN_ELEMENT_PROPERTY.partition(':')[2]}"
+  for domain in dimensional.domain_classes:
+    element = dimensional.stand_in_classes.get(str(domain["name"]))
+    if element is not None:
+      domain["properties"] = [{"property": property_name, "value": element}]
+  return property_name
 
 
 @dataclass
@@ -602,6 +663,9 @@ class Dimensional:
   # cube name -> the extended link role whose definition linkbase declared its
   # hypercube, so the cube can join that role's group (section 10.2).
   cube_roles: dict[str, str] = field(default_factory=dict)
+  # domain class named by this emitter -> the element it stands in for, which
+  # is a member (SPEC_AMBIGUITIES: domain-also-member).
+  stand_in_classes: dict[str, str] = field(default_factory=dict)
 
   def covers(self, signature: frozenset[str]) -> bool:
     """Whether some positive cube admits a fact carrying exactly ``signature``.
@@ -786,6 +850,46 @@ def _dimensional(model: XbrlModel) -> Dimensional:
     else:
       continue
     out.claimed.add(qname)
+
+  # One element can be the domain of one axis and a member of another. It stays
+  # a member and the axis gets a class of its own, so each name is written once.
+  taken = (
+    model.concepts.keys()
+    | out.claimed
+    | {_unit_qname(unit.measure) for unit in model.units}
+    # A datatype in the report's namespace is written under the report prefix.
+    | {
+      f"{REPORT_PREFIX}:{concept.item_type.split(':', 1)[-1]}"
+      for concept in model.concepts.values()
+      if concept.item_type
+    }
+  )
+  free_names = (
+    name
+    for index in count()
+    if (name := f"{REPORT_PREFIX}:domain-class-{index}") not in taken
+  )
+  shared = sorted(domain_classes.keys() & member_domain_classes.keys())
+  for qname, name in zip(shared, free_names):
+    out.stand_in_classes[name] = qname
+    del domain_classes[qname]
+    # Section 5.6.1 requires allowedDomainItem.
+    domain_classes[name] = {"name": name, "allowedDomainItem": "xbrl:memberObject"}
+    member_domain_classes[qname].add(qname)
+    for classes in member_domain_classes.values():
+      if qname in classes:
+        classes.remove(qname)
+        classes.add(name)
+    for dimension in dimensions.values():
+      if dimension.get("domainClass") == qname:
+        dimension["domainClass"] = name
+    for domain_network in out.domain_networks:
+      if domain_network["root"] == qname:
+        domain_network["root"] = name
+        domain_network["relationships"] = [
+          {"source": name, "target": qname},
+          *domain_network["relationships"],
+        ]
 
   out.dimensions = [dimensions[axis] for axis in sorted(dimensions)]
   out.domain_classes = [domain_classes[d] for d in sorted(domain_classes)]
@@ -1325,6 +1429,7 @@ def _facts(
   gaps: GapReport,
   dimensional: Dimensional,
   fact_groups: dict[str, list[str]] | None = None,
+  taken: set[str] | None = None,
 ) -> list[dict[str, object]]:
   """Fact objects (section 8.3) — the near-identity mapping.
 
@@ -1336,7 +1441,7 @@ def _facts(
   units = {unit.id: unit for unit in model.units}
   entity = entity_sqname(model.entity)
   facts: list[dict[str, object]] = []
-  names: set[str] = set()
+  names = set(taken or ())
 
   for index, fact in enumerate(model.facts):
     concept = model.concepts.get(fact.concept_qname)
@@ -1427,8 +1532,9 @@ def _fact_name(fact: XbrlFact, index: int, names: set[str], gaps: GapReport) -> 
   reader's — has no hash and keeps its id, under the report prefix: that is
   the slot the spec provides for a fact "so it can be referenced by other
   objects", and a round trip through Tavi used to rename every fact through it.
-  An id that is not a valid local name is cleaned, and a repeat suffixed, and
-  both are counted in the gap report.
+  An id that is not a valid local name is cleaned, and one that repeats or that
+  names another object of the document is suffixed. Both are counted in the gap
+  report.
   """
   if fact.source_hash is None and fact.id:
     local = fact.id
@@ -1437,12 +1543,14 @@ def _fact_name(fact: XbrlFact, index: int, names: set[str], gaps: GapReport) -> 
       local = rest
     cleaned = _NOT_SQNAME_LOCAL.sub("-", local).strip("-") or f"f-{index}"
     name = f"{REPORT_PREFIX}:{cleaned}"
-    if name in names:
-      name = f"{REPORT_PREFIX}:{cleaned}-{index}"
+    while name in names:
+      name = f"{name}-{index}"
     if name != f"{REPORT_PREFIX}:{local}":
       gaps.renamed_facts += 1
   else:
     name = f"{REPORT_PREFIX}:f-{index}"
+    while name in names:
+      name = f"{name}-{index}"
   names.add(name)
   return name
 
@@ -1456,6 +1564,10 @@ PROVENANCE_PROPERTIES: tuple[tuple[str, str, str], ...] = (
   ("attributed_to", "prov:wasAttributedTo", "xs:anyURI"),
 )
 
+
+# On a domain class this emitter named: the element it stands in for, which is
+# how the reader tells it from a domain class of the filing's own.
+DOMAIN_ELEMENT_PROPERTY = "rs:domainElement"
 
 # What an authored report carries that Tavi has no object for, as model-defined
 # properties under the RoboSystems vocabulary (sections 5.13 / 11.6): the
@@ -1475,6 +1587,7 @@ REPORT_PROPERTIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
   # A member the filing names and no taxonomy it loaded declares (xbrlkit
   # #157): written as a concept object, since no domain lists it.
   ("rs:undeclared", "xs:boolean", ("xbrl:conceptObject",)),
+  (DOMAIN_ELEMENT_PROPERTY, "xs:QName", ("xbrl:domainClassObject",)),
 )
 
 
@@ -1601,7 +1714,7 @@ def _group_tree(
 
 
 def _property_types(
-  model: XbrlModel, *, sections: bool = False
+  model: XbrlModel, *, sections: bool = False, domain_element: str | None = None
 ) -> list[dict[str, object]]:
   """The property type objects (section 11.6) the model's properties need.
 
@@ -1642,6 +1755,15 @@ def _property_types(
     for qname, datatype, allowed in REPORT_PROPERTIES
     if qname in used
   )
+  if domain_element is not None:
+    types.append(
+      {
+        "name": domain_element,
+        "dataType": "xs:QName",
+        "definitional": False,
+        "allowedObjects": ["xbrl:domainClassObject"],
+      }
+    )
   return types
 
 
