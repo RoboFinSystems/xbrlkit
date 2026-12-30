@@ -6,7 +6,7 @@ under their own taxonomy's names. The instances are synthetic and load offline.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -180,7 +180,7 @@ def test_a_quarterly_filing(tmp_path: Path):
     ("Second quarter", "Q2"),
     ("Third quarter", "Q3"),
     ("Fourth quarter", "Q4"),
-    ("Half yearly", "H1"),
+    ("Half yearly", "Q2"),
     ("Yearly", "FY"),
     (" yearly ", "FY"),
     ("Fifth quarter", None),
@@ -279,7 +279,7 @@ def test_an_undeclared_context_still_states_them(tmp_path: Path):
     + _cover("Half yearly")
     + REVENUE
   )
-  assert _stated(_filing(tmp_path, body)) == (date(2025, 9, 30), "2026", "H1", "03")
+  assert _stated(_filing(tmp_path, body)) == (date(2025, 9, 30), "2026", "Q2", "03")
 
 
 def test_what_another_source_set_is_kept(tmp_path: Path):
@@ -374,3 +374,185 @@ def test_they_travel_through_a_holon(tmp_path: Path):
     again.fiscal_period_focus,
     again.fiscal_year_end_month,
   ) == ("2026", "Q2", "03")
+
+
+def _column(context_id: str, start: str, end: str) -> str:
+  return _context(context_id, start, end) + _dates(context_id, start, end)
+
+
+def _half_yearly(start: str, end: str, year_end: str = "2026-03-31") -> str:
+  return _column("OneD", start, end) + _cover("Half yearly", year_end) + REVENUE
+
+
+@pytest.mark.parametrize(
+  ("start", "end", "year_end", "expected"),
+  [
+    ("2025-04-01", "2025-06-30", "2026-03-31", "Q1"),
+    ("2025-07-01", "2025-09-30", "2026-03-31", "Q2"),
+    ("2025-10-01", "2025-12-31", "2026-03-31", "Q3"),
+    ("2026-01-01", "2026-03-31", "2026-03-31", "Q4"),
+    ("2025-04-01", "2025-09-30", "2026-03-31", "H1"),
+    ("2025-10-01", "2026-03-31", "2026-03-31", "H2"),
+    # A financial year that ends in December.
+    ("2025-01-01", "2025-06-30", "2025-12-31", "H1"),
+    ("2025-07-01", "2025-12-31", "2025-12-31", "H2"),
+    ("2025-07-01", "2025-09-30", "2025-12-31", "Q3"),
+    # One that ends in June.
+    ("2025-07-01", "2025-12-31", "2026-06-30", "H1"),
+    # One that ends with February, in and beside a leap year.
+    ("2023-03-01", "2023-08-31", "2024-02-29", "H1"),
+    ("2023-09-01", "2024-02-29", "2024-02-29", "H2"),
+    ("2024-03-01", "2024-08-31", "2025-02-28", "H1"),
+    ("2024-12-01", "2025-02-28", "2025-02-28", "Q4"),
+  ],
+)
+def test_a_half_yearly_period_is_named_by_its_dates(
+  tmp_path: Path, start: str, end: str, year_end: str, expected: str
+):
+  filing = _filing(tmp_path, _half_yearly(start, end, year_end))
+  assert filing.fiscal_period_focus == expected
+
+
+@pytest.mark.parametrize(
+  ("days", "expected"),
+  [
+    (83, None),
+    (84, "Q2"),
+    (98, "Q2"),
+    (99, None),
+    (175, None),
+    (176, "H1"),
+    (190, "H1"),
+    (191, None),
+  ],
+)
+def test_how_far_a_period_length_may_be_off(
+  tmp_path: Path, days: int, expected: str | None
+):
+  end = date(2025, 9, 30)
+  start = end - timedelta(days=days - 1)
+  filing = _filing(tmp_path, _half_yearly(start.isoformat(), end.isoformat()))
+  assert filing.fiscal_period_focus == expected
+
+
+@pytest.mark.parametrize(
+  ("start", "end", "year_end", "expected"),
+  [
+    ("2025-10-01", "2026-03-31", "2026-03-23", None),
+    ("2025-10-01", "2026-03-31", "2026-03-24", "H2"),
+    ("2025-10-01", "2026-03-31", "2026-04-07", "H2"),
+    ("2025-10-01", "2026-03-31", "2026-04-08", None),
+    ("2025-07-01", "2025-09-30", "2026-03-24", None),
+    ("2025-07-01", "2025-09-30", "2026-03-25", "Q2"),
+    ("2025-07-01", "2025-09-30", "2026-04-08", "Q2"),
+    ("2025-07-01", "2025-09-30", "2026-04-09", None),
+  ],
+)
+def test_how_far_a_period_end_may_be_off(
+  tmp_path: Path, start: str, end: str, year_end: str, expected: str | None
+):
+  filing = _filing(tmp_path, _half_yearly(start, end, year_end))
+  assert filing.fiscal_period_focus == expected
+
+
+@pytest.mark.parametrize(
+  ("start", "end"),
+  [
+    ("2025-09-01", "2025-09-30"),
+    ("2025-04-01", "2025-12-31"),
+    ("2024-10-01", "2025-09-30"),
+    # Six months that end neither with the year nor half way through it.
+    ("2025-07-01", "2025-12-31"),
+    # A quarter that ends between two quarter ends.
+    ("2025-06-01", "2025-08-31"),
+    # Six months and a quarter of other years.
+    ("2026-04-01", "2026-09-30"),
+    ("2024-07-01", "2024-09-30"),
+  ],
+  ids=["month", "nine-months", "year", "december", "august", "later", "earlier"],
+)
+def test_a_period_of_another_length_or_place_is_not_named(
+  tmp_path: Path, start: str, end: str
+):
+  filing = _filing(tmp_path, _half_yearly(start, end))
+  assert filing.fiscal_period_focus is None
+
+
+_START = _text("DateOfStartOfReportingPeriod", "OneD", "2025-07-01")
+_END = _text("DateOfEndOfReportingPeriod", "OneD", "2025-09-30")
+
+
+@pytest.mark.parametrize(
+  "dates",
+  [
+    _END,
+    _START,
+    _START + _END + _text("DateOfStartOfReportingPeriod", "OneD", "2025-04-01"),
+    _START + _END + _text("DateOfEndOfReportingPeriod", "OneD", "2025-12-31"),
+    _text("DateOfStartOfReportingPeriod", "OneD", "not a date") + _END,
+  ],
+  ids=["no-start", "no-end", "two-starts", "two-ends", "unreadable"],
+)
+def test_the_reported_column_is_not_completed_from_another(tmp_path: Path, dates: str):
+  body = (
+    _context("OneD", "2025-07-01", "2025-09-30")
+    + dates
+    + YEAR_TO_DATE
+    + _cover("Half yearly")
+    + REVENUE
+  )
+  assert _filing(tmp_path, body).fiscal_period_focus is None
+
+
+@pytest.mark.parametrize(
+  ("second", "expected"),
+  [
+    (_column("B", "2025-07-01", "2025-09-30"), "Q2"),
+    (_column("B", "2025-04-01", "2025-09-30"), None),
+    (
+      _context("B", "2025-07-01", "2025-09-30")
+      + _text("DateOfEndOfReportingPeriod", "B", "2025-09-30"),
+      None,
+    ),
+  ],
+  ids=["agree", "differ", "half-stated"],
+)
+def test_without_a_reported_column_the_periods_must_agree(
+  tmp_path: Path, second: str, expected: str | None
+):
+  body = (
+    _column("A", "2025-07-01", "2025-09-30")
+    + second
+    + _text("DateOfEndOfFinancialYear", "A", "2026-03-31")
+    + _text("ReportingQuarter", "A", "Half yearly")
+    + REVENUE.replace("OneD", "A")
+  )
+  assert _filing(tmp_path, body).fiscal_period_focus == expected
+
+
+def test_a_dimensioned_date_does_not_count_for_the_length(tmp_path: Path):
+  body = (
+    _context("OneD", "2025-07-01", "2025-09-30")
+    + _END
+    + _context("SegmentD", "2025-07-01", "2025-09-30", member="t:NorthMember")
+    + _dates("SegmentD", "2025-07-01", "2025-09-30")
+    + _cover("Half yearly")
+    + REVENUE
+  )
+  assert _filing(tmp_path, body).fiscal_period_focus is None
+
+
+def test_a_half_year_without_a_financial_year_end_is_not_named(tmp_path: Path):
+  body = (
+    _column("OneD", "2025-04-01", "2025-09-30")
+    + _text("ReportingQuarter", "OneD", "Half yearly")
+    + REVENUE
+  )
+  assert _filing(tmp_path, body).fiscal_period_focus is None
+
+
+def test_a_named_quarter_keeps_its_words(tmp_path: Path):
+  body = (
+    _column("OneD", "2025-04-01", "2025-09-30") + _cover("Second quarter") + REVENUE
+  )
+  assert _filing(tmp_path, body).fiscal_period_focus == "Q2"
