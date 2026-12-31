@@ -35,7 +35,7 @@ WHEN = {
 BLOCK = re.compile(
   r"<!-- databook:id: (?P<id>\S+) -->\n"
   r"<!-- databook:label: (?P<label>.*?) -->\n"
-  r"<!-- databook:graph: (?P<graph>\S+) -->\n"
+  r"<!-- xbrl:source-graph: (?P<graph>\S+) -->\n"
   r"<!-- mode=reference -->\n"
   r"```turtle\n(?P<turtle>.*?)\n```",
   re.S,
@@ -275,29 +275,69 @@ def test_links_can_be_left_out(holon_text: str) -> None:
 # -- the RDF beside a table is a true slice of #scene ---------------------------
 
 
-def test_each_reference_block_is_addressed_and_loads_into_the_scene(book: str) -> None:
+def _inline(book: str) -> Graph:
+  graph = Graph()
+  for block in BLOCK.finditer(book):
+    graph.parse(data=block["turtle"], format="turtle")
+  return graph
+
+
+def test_each_reference_block_is_addressed_and_names_its_source(book: str) -> None:
   blocks = list(BLOCK.finditer(book))
-  assert [b["id"] for b in blocks] == ["balance-sheet-facts"]
+  assert [b["id"] for b in blocks] == ["balance-sheet-block"]
   assert blocks[0]["graph"] == f"{REPORT}#scene"
   # Folded, so a plain Markdown reader shows the table first.
-  assert "<details>\n<summary>RDF: 3 facts above" in book
+  assert "<details>\n<summary>RDF: the information block and 3 facts above" in book
+
+
+def test_nothing_names_the_scene_as_the_graph_to_load_into(book: str) -> None:
+  """A DataBook tool replaces the graph a block or the header names, and the
+  document holds only part of ``#scene``."""
+  assert "databook:graph:" not in book
+  assert "named_graph" not in _front(book)
 
 
 def test_the_blocks_say_only_what_the_holon_says(book: str, holon_text: str) -> None:
   dataset = Dataset()
   dataset.parse(data=holon_text, format="json-ld")
   scene = dataset.graph(URIRef(f"{REPORT}#scene"))
-  inline = Graph()
-  for block in BLOCK.finditer(book):
-    inline.parse(data=block["turtle"], format="turtle")
+  inline = _inline(book)
   assert len(inline) > 0
   assert all(triple in scene for triple in inline)
   facts = set(inline.subjects(RDF.type, RS.Fact))
-  assert len(facts) == 3 and set(inline.subjects()) == facts
+  blocks = set(inline.subjects(RDF.type, RS.InformationBlock))
+  assert len(facts) == 3 and len(blocks) == 1
+  assert set(inline.subjects()) == facts | blocks
   front = _front(book)
   assert _value(front, "triple_count") == len(inline)
-  assert _value(front, "subjects") == len(facts)
-  assert _value(front, "named_graph") == f"{REPORT}#scene"
+  assert _value(front, "subjects") == len(facts) + 1
+
+
+def test_a_section_is_its_information_block(book: str, holon_text: str) -> None:
+  """The block joins its facts, by their fact set, to the structure that
+  defines how they are rendered, which only the holon describes."""
+  inline = _inline(book)
+  (block,) = inline.subjects(RDF.type, RS.InformationBlock)
+  (fact_set,) = inline.objects(block, RS.factSet)
+  assert set(inline.subjects(RS.factSet, fact_set)) - {block} == set(
+    inline.subjects(RDF.type, RS.Fact)
+  )
+  (structure,) = inline.objects(block, RS.structure)
+  assert not list(inline.predicate_objects(structure))
+  structures = _typed(_graph(json.loads(holon_text), "projection"), "rs:Structure")
+  assert next(s for s in structures if s["@id"] == str(structure))["roleUri"] == ROLE
+
+
+def test_a_section_past_the_ceiling_still_names_its_block(
+  holon_text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  monkeypatch.setattr("xbrlkit.holon.databook.MAX_INLINE_FACTS", 2)
+  book = databook_from_holon(holon_text, **WHEN)
+  inline = _inline(book)
+  assert len(set(inline.subjects(RDF.type, RS.InformationBlock))) == 1
+  assert not set(inline.subjects(RDF.type, RS.Fact))
+  assert "<summary>RDF: the information block (" in book
+  assert "*These facts are in the holon's `#scene` graph, not repeated here.*" in book
 
 
 def test_without_rdf_there_are_tables_and_no_graph_metadata(holon_text: str) -> None:
