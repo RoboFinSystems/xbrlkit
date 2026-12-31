@@ -1032,6 +1032,7 @@ def _passages(
   """The section's text blocks, whole and as their author set them out."""
   out: list[str] = []
   printed: set[str] = set()
+  newest = max((c.end for c in section.columns if c.end), default=None)
   for row in section.rows:
     texts = [
       (column, fact)
@@ -1044,7 +1045,9 @@ def _passages(
       printed.add(fact.id)
       defined: list[str] = []
       label = _link(_escape(row.label), fact, fact_nodes, labels, defined)
-      when = f" ({column.label})" if len(texts) > 1 else ""
+      # Said where a reader could take the text for the report's own period.
+      dated = len(texts) > 1 or column.end != newest
+      when = f" ({column.label})" if dated else ""
       out += [f"**{label}**{when}", ""]
       if defined:
         out += [*defined, ""]

@@ -586,3 +586,15 @@ def test_a_roll_forward_reads_as_the_workbook_draws_it() -> None:
     "| Dividends | (20) |",
     "| **Equity, ending** | 130 |",
   ]
+
+
+def test_a_text_from_an_earlier_period_says_which() -> None:
+  model = _with_policy("Words of the author. " * 10)
+  assert "**[Inventory policy][" in (book := to_databook(model, validate=False, **WHEN))
+  assert "]** (" not in book
+  model.periods.append(
+    Period(id="I-2023", period_type="instant", end=date(2023, 12, 31))
+  )
+  model.facts[-1].period_id = "I-2023"
+  book = to_databook(model, validate=False, **WHEN)
+  assert re.search(r"\*\*\[Inventory policy\]\[f\d+\]\*\* \(2023-12-31\)", book)
