@@ -88,6 +88,10 @@ class PivotRow:
   negated: bool = False
   values: dict[str, XbrlFact] = field(default_factory=dict)
   members: list[PivotMember] = field(default_factory=list)
+  # The row's number in the walk, and those of the rows it sits under. Rows
+  # are not in tree order, so depth alone does not say what is under what.
+  key: int = 0
+  above: tuple[int, ...] = ()
 
 
 @dataclass
@@ -382,7 +386,13 @@ def _walk(
   series: dict[str, dict[DimsKey, dict[str, XbrlFact]]],
   walked: list[int],
 ) -> list[PivotRow]:
-  """The presentation trees in order: a row per heading and per concept with a fact."""
+  """The presentation trees in order: a row per heading and per concept with a fact.
+
+  A heading comes before what is under it, as does a line stated in words; a
+  number comes after, so a total reads beneath its components whichever way the tree states it: as the
+  last line under a heading (us-gaap) or as the parent of its components
+  (rs-gaap).
+  """
   children: dict[str, list[Arc]] = defaultdict(list)
   targets: set[str] = set()
   for network in block.presentation:
@@ -409,7 +419,13 @@ def _walk(
 
   rows: list[PivotRow] = []
 
-  def visit(qname: str, depth: int, role: str | None, trail: tuple[str, ...]) -> None:
+  def visit(
+    qname: str,
+    depth: int,
+    role: str | None,
+    trail: tuple[str, ...],
+    above: tuple[int, ...],
+  ) -> None:
     walked[0] += 1
     if walked[0] > MAX_WALKED_ROWS:
       raise PivotTooLargeError(
@@ -425,32 +441,45 @@ def _walk(
       )
     )
     abstract = not reported and concept is not None and concept.is_abstract
+    row: PivotRow | None = None
     if not structural and (reported or abstract):
-      rows.append(
-        PivotRow(
-          depth=depth,
-          label=label_for(concept, qname, role),
-          qname=qname,
-          abstract=abstract,
-          total=qname in totals or bool(role and role.endswith(TOTAL_ROLES)),
-          binding=role_binding(role),
-          negated=role_negated(role),
-        )
+      row = PivotRow(
+        depth=depth,
+        label=label_for(concept, qname, role),
+        qname=qname,
+        abstract=abstract,
+        total=qname in totals or bool(role and role.endswith(TOTAL_ROLES)),
+        binding=role_binding(role),
+        negated=role_negated(role),
+        key=walked[0],
+        above=above,
       )
+    summed = reported and any(
+      fact.value_kind == "numeric"
+      for by_period in series[qname].values()
+      for fact in by_period.values()
+    )
+    if row is not None and not summed:
+      rows.append(row)
     # An axis heads its domain and members, which are the breakdown rows.
-    if concept is not None and concept.is_dimension_item:
-      return
-    if qname in trail or depth > MAX_DEPTH:
-      return
-    for arc in children.get(qname, []):
-      visit(arc.to_qname, depth + 1, arc.preferred_label, (*trail, qname))
+    leaf = (
+      (concept is not None and concept.is_dimension_item)
+      or qname in trail
+      or depth > MAX_DEPTH
+    )
+    if not leaf:
+      under = above if row is None else (*above, row.key)
+      for arc in children.get(qname, []):
+        visit(arc.to_qname, depth + 1, arc.preferred_label, (*trail, qname), under)
+    if row is not None and summed:
+      rows.append(row)
 
   for root in roots:
     if skip_root:
       for arc in children.get(root, []):
-        visit(arc.to_qname, 0, arc.preferred_label, (root,))
+        visit(arc.to_qname, 0, arc.preferred_label, (root,), ())
     else:
-      visit(root, 0, None, ())
+      visit(root, 0, None, (), ())
   return rows
 
 
@@ -478,17 +507,13 @@ def role_negated(role: str | None) -> bool:
 
 def _prune(rows: list[PivotRow]) -> list[PivotRow]:
   """Drop a line with nothing to show, then a heading with nothing beneath it."""
-  pruned = [row for row in rows if row.abstract or row.values or row.members]
-  while True:
-    kept = [
-      row
-      for index, row in enumerate(pruned)
-      if not row.abstract
-      or (index + 1 < len(pruned) and pruned[index + 1].depth > row.depth)
-    ]
-    if len(kept) == len(pruned):
-      break
-    pruned = kept
+  stated = [row for row in rows if not row.abstract and (row.values or row.members)]
+  headed = {key for row in stated for key in row.above}
+  kept = [
+    row
+    for row in rows
+    if (row.key in headed if row.abstract else row.values or row.members)
+  ]
   # A tree whose headings were scaffolding starts at the margin all the same.
   shallowest = min((row.depth for row in kept), default=0)
   for row in kept:

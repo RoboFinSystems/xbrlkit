@@ -355,6 +355,9 @@ What it does to the facts, all of it said on the contents sheet:
   `periodStart` label shows the balance dated the day before its start, so a
   roll-forward reads as it prints. A date gets a column of its own only when a
   fact on it is shown nowhere else.
+- **A total reads beneath its components,** whether the presentation tree
+  states it as the last line under a heading (us-gaap) or as the parent of its
+  components (rs-gaap).
 - **A line presented with a negated label shows its value reversed,** as the
   statement prints it, and the sheet's `Sign` column marks the line.
 - **A period only a stray fact or two is dated on has no column.** The

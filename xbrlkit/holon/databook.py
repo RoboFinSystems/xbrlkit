@@ -88,6 +88,7 @@ _FACT_PREDICATES = (
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
 _SLUG = re.compile(r"[^a-z0-9]+")
+_NOT_IN_ANCHOR = re.compile(r"[^\w\- ]")
 
 
 @dataclass
@@ -115,6 +116,9 @@ class _Line:
   strong: bool = False
   negated: bool = False
   cells: list[XbrlFact | None] = field(default_factory=list)
+  # The pivot row it was drawn from, and the rows that one sits under.
+  key: int = 0
+  above: tuple[int, ...] = ()
 
 
 @dataclass
@@ -374,7 +378,11 @@ def _by_member(
     if row.abstract:
       if row.qname in machinery:
         continue
-      lines.append(_Line(label=row.label, depth=row.depth, strong=True))
+      lines.append(
+        _Line(
+          label=row.label, depth=row.depth, strong=True, key=row.key, above=row.above
+        )
+      )
       continue
     beneath: dict[str, _Line] = {}
     for member in row.members:
@@ -392,27 +400,24 @@ def _by_member(
           strong=row.total and not label,
           negated=row.negated,
           cells=[None] * len(members),
+          above=(*row.above, row.key),
         )
         beneath[label] = line
       line.cells[members.index(held[axis])] = fact
     if "" not in beneath and beneath:
-      lines.append(_Line(label=row.label, depth=row.depth, strong=row.total))
+      lines.append(
+        _Line(
+          label=row.label,
+          depth=row.depth,
+          strong=row.total,
+          key=row.key,
+          above=row.above,
+        )
+      )
     lines += sorted(beneath.values(), key=lambda line: line.label != row.label)
   # A heading with nothing stated beneath it says nothing.
-  kept: list[_Line] = []
-  for index, line in enumerate(lines):
-    if line.cells or any(
-      later.cells
-      for later in lines[index + 1 :]
-      if later.depth > line.depth or not later.strong
-    ):
-      kept.append(line)
-  pruned: list[_Line] = []
-  for index, line in enumerate(kept):
-    following = kept[index + 1] if index + 1 < len(kept) else None
-    if not line.cells and (following is None or following.depth <= line.depth):
-      continue
-    pruned.append(line)
+  headed = {key for line in lines if line.cells for key in line.above}
+  pruned = [line for line in lines if line.cells or line.key in headed]
   shallowest = min((line.depth for line in pruned), default=0)
   for line in pruned:
     line.depth -= shallowest
@@ -798,12 +803,16 @@ def _body(
   ]
   if blocks:
     out += ["| Section | Facts | Shown here |", "|---|---:|---:|"]
+    anchors = _anchors(
+      [title, "Overview", *(s.title for s, _, _ in blocks if not s.listed_only)]
+    )[2:]
+    drawn = iter(anchors)
     for section, _, _ in blocks:
       if section.listed_only:
         out.append(f"| {_escape(section.title)} | {section.facts:,} | in the holon |")
       else:
         out.append(
-          f"| [{_escape(section.title)}](#{section.slug}) | {section.facts:,} | "
+          f"| [{_escape(section.title)}](#{next(drawn)}) | {section.facts:,} | "
           f"{len(section.shown):,} |"
         )
     out.append("")
@@ -834,6 +843,26 @@ def _body(
   return "\n".join(out).rstrip() + "\n"
 
 
+def _anchors(headings: list[str]) -> list[str]:
+  """The anchor a Markdown reader gives each heading, by GitHub's rule: lower
+  case, punctuation dropped, a hyphen for each space, and a number on a repeat.
+
+  The contents link to these. An anchor written as HTML would be printed as
+  text by a reader that draws no HTML.
+  """
+  taken: dict[str, int] = {}
+  out: list[str] = []
+  for heading in headings:
+    base = _NOT_IN_ANCHOR.sub("", heading.strip().lower()).replace(" ", "-")
+    anchor = base
+    while anchor in taken:
+      taken[base] += 1
+      anchor = f"{base}-{taken[base]}"
+    taken[anchor] = 0
+    out.append(anchor)
+  return out
+
+
 def _section_markdown(
   section: _Section,
   turtle: str | None,
@@ -842,7 +871,7 @@ def _section_markdown(
   fact_nodes: dict[str, URIRef],
   labels: dict[str, str],
 ) -> list[str]:
-  out = [f'<a id="{section.slug}"></a>', "", f"## {section.title}", ""]
+  out = [f"## {section.title}", ""]
   table = section.by_member
   if table is not None:
     out += [
