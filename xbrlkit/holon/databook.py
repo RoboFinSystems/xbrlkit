@@ -991,10 +991,9 @@ def _section_markdown(
     out += [f"*In the holon: {_count(left, 'more fact')}{by}.*", ""]
 
   if rdf is not None:
+    # Not wrapped in ``<details>``: a DataBook viewer lifts each block out of the
+    # prose and folds it, which leaves a fold of ours empty.
     out += [
-      "<details>",
-      f"<summary>RDF ({rdf.triples:,} triples)</summary>",
-      "",
       f"<!-- databook:id: {section.slug}-block -->",
       f"<!-- databook:label: {section.title} -->",
       # Not ``databook:graph``, which is where a tool loads the block.
@@ -1003,8 +1002,6 @@ def _section_markdown(
       "```turtle",
       rdf.turtle,
       "```",
-      "",
-      "</details>",
       "",
     ]
   return out

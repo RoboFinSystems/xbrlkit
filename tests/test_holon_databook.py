@@ -347,8 +347,8 @@ def test_each_reference_block_is_addressed_and_names_its_source(book: str) -> No
   blocks = list(BLOCK.finditer(book))
   assert [b["id"] for b in blocks] == ["balance-sheet-block"]
   assert blocks[0]["graph"] == f"{REPORT}#scene"
-  # Folded, so a plain Markdown reader shows the table first.
-  assert "<details>\n<summary>RDF (" in book
+  # A DataBook viewer folds the block itself; a fold of ours would be empty.
+  assert "<details>" not in book
 
 
 def test_nothing_names_the_scene_as_the_graph_to_load_into(book: str) -> None:
@@ -401,7 +401,7 @@ def test_a_section_past_the_ceiling_still_names_its_block(
 
 def test_without_rdf_there_are_tables_and_no_graph_metadata(holon_text: str) -> None:
   book = databook_from_holon(holon_text, inline_rdf=False, **WHEN)
-  assert "```turtle" not in book and "<details>" not in book
+  assert "```turtle" not in book
   assert "graph" not in _top_keys(_front(book))
   assert "| **Assets** | [1,000][f3] |" in book
 
