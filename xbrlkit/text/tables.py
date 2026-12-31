@@ -143,6 +143,8 @@ def _cell_text(html: str) -> str:
   # Replace nbsp variants before parsing (HTMLParser handles &amp; etc.)
   html = html.replace("&nbsp;", " ")
   html = html.replace("&#160;", " ")
+  # A new line parts two words: "Carrying<br>Amount", or a <div> for each.
+  html = re.sub(r"<br\b[^>]*>|</(?:div|p|li)\s*>", " ", html, flags=re.IGNORECASE)
 
   extractor = _CellExtractor()
   try:

@@ -265,7 +265,7 @@ of each graph it carries:
 
 | Graph | In the DataBook |
 | --- | --- |
-| `#scene` | *projected*: each section as a table of its consolidated values, and the same facts beneath it as a Turtle block |
+| `#scene` | *projected*: each section as a table of its consolidated values and its text blocks, and the same facts beneath as a Turtle block |
 | `#projection`, `#boundary`, `#lineage` | *referenced*: named by IRI, with their size; the content is in the holon |
 
 Nothing in it names `#scene` as a graph to load into (`databook:graph`, or
@@ -295,9 +295,10 @@ What a DataBook holds:
   particular to a report sits under one key, `xbrl_holon`: the report, the
   holon and its digest, the four graphs with their disposition, the sections,
   and the validation verdict.
-- **A section per information block**, in the report's order: the table, any
-  narrative too long for a cell as a short passage, and a note of how many
-  facts break the values out by which axes.
+- **A section per information block**, in the report's order: the table, with
+  a column for every period, then the section's text blocks whole, with their
+  own headings, lists and tables. The document adds no words of its own. Where
+  the holon has more of a section, one line counts it.
 - **Every value is a link to its fact.** A number in a table is a
   reference-style link whose target, written once beneath the table, is the
   fact's IRI in the holon. It is the DataBook's form of inline tagging: what a

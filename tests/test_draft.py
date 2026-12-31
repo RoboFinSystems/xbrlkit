@@ -384,7 +384,8 @@ def test_a_report_stated_wholly_in_columns_reads_that_way_in_the_databook() -> N
   labels = list(cells)
   assert labels.index("Deposits") < labels.index("Assets")
   assert "No consolidated value" not in book
-  assert "drawn by `tx:UnitAxis`" in book
+  # The columns say so; nothing else does.
+  assert "drawn by" not in book
 
 
 def test_a_typed_axis_names_a_breakdown_the_taxonomy_leaves_open() -> None:
