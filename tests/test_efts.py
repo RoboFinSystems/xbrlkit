@@ -140,11 +140,83 @@ class TestQuery:
     assert len(client.query(forms=["10-K"], max_results=5)) == 5
     assert "size=5" in urls[1]
 
-  def test_short_page_ends_the_walk(self, monkeypatch: pytest.MonkeyPatch) -> None:
+  def test_a_short_page_is_asked_for_again(
+    self, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(efts.time, "sleep", sleeps.append)
+    hits = [_hit(i, f"000{i}-24-000001") for i in range(1, 4)]
+    client, urls = _client(
+      [_page(3, hits[:1]), _page(3, hits[:2]), _page(3, hits)], monkeypatch
+    )
+    assert [h.accession for h in client.query()] == [
+      "0001-24-000001",
+      "0002-24-000001",
+      "0003-24-000001",
+    ]
+    assert urls[1] == urls[2]
+    assert sleeps == [efts.SERVER_ERROR_RETRY_DELAYS[0]]
+
+  def test_a_page_that_stays_short_raises(
+    self, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    monkeypatch.setattr(efts.time, "sleep", lambda s: None)
     hits = [_hit(1, "0001-24-000001"), _hit(2, "0002-24-000001")]
-    client, urls = _client([_page(5, hits[:1]), _page(5, hits)], monkeypatch)
-    assert len(client.query()) == 2
-    assert len(urls) == 2
+    client, urls = _client([_page(5, hits)] * 10, monkeypatch)
+    with pytest.raises(RuntimeError, match="2 of 5 filings at offset 0"):
+      client.query()
+    assert len(urls) == 1 + len(efts.SERVER_ERROR_RETRY_DELAYS) + 1
+
+  def test_a_total_first_reported_too_low_is_corrected(
+    self, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    hits = [_hit(i, f"000{i}-24-000001") for i in range(1, 6)]
+    # EFTS answers a full page whatever size is asked.
+    client, urls = _client(
+      [_page(2, hits), _page(5, hits), _page(5, hits[2:])], monkeypatch
+    )
+    total, found = client.query_with_total()
+    assert total == 5
+    assert [h.accession for h in found] == [h["_id"].split(":")[0] for h in hits]
+    assert "from=2&size=3" in urls[2]
+
+  def test_pages_that_overlap_are_asked_again_over_narrower_dates(
+    self, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    monkeypatch.setattr(efts, "EFTS_MAX_PAGE_SIZE", 2)
+    a, b, c, d = (_hit(i, f"000{i}-24-000001") for i in range(1, 5))
+    client, urls = _client(
+      [
+        *(_page(4, []), _page(4, [a, b]), _page(4, [b, c])),  # d is left out
+        *(_page(2, []), _page(2, [a, b])),
+        *(_page(2, []), _page(2, [c, d])),
+      ],
+      monkeypatch,
+    )
+    total, found = client.query_with_total(
+      forms=["10-K"], start_date="2024-01-01", end_date="2024-01-04"
+    )
+    assert total == 4
+    assert [h.cik for h in found] == [f"000000000{i}" for i in range(1, 5)]
+    assert "startdt=2024-01-03&enddt=2024-01-04" in urls[3]
+    assert "startdt=2024-01-01&enddt=2024-01-02" in urls[5]
+
+  def test_one_day_is_narrowed_by_form_then_raises(
+    self, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    monkeypatch.setattr(efts, "EFTS_MAX_PAGE_SIZE", 1)
+    row = _hit(1, "0001-24-000001")
+    client, urls = _client([_page(2, [row])] * 6, monkeypatch)
+    with pytest.raises(RuntimeError, match="cannot be narrowed"):
+      client.query(["10-K", "10-Q"], start_date="2024-01-02", end_date="2024-01-02")
+    assert "forms=10-K%2C-10-K%2FA%2C-10-Q%2FA" in urls[3]
+
+  def test_a_sample_is_not_narrowed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(efts, "EFTS_MAX_PAGE_SIZE", 1)
+    row = _hit(1, "0001-24-000001")
+    client, urls = _client([_page(9, [row])] * 3, monkeypatch)
+    assert len(client.query(max_results=2)) == 2
+    assert len(urls) == 3
 
   def test_429_waits_for_retry_after(self, monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
@@ -157,11 +229,13 @@ class TestQuery:
   def test_server_error_retries_then_gives_up(
     self, monkeypatch: pytest.MonkeyPatch
   ) -> None:
-    monkeypatch.setattr(efts.time, "sleep", lambda s: None)
+    sleeps: list[float] = []
+    monkeypatch.setattr(efts.time, "sleep", sleeps.append)
     client, urls = _client([FakeResponse({}, status_code=502)] * 10, monkeypatch)
     with pytest.raises(RuntimeError, match="server error 502"):
       client.query()
-    assert len(urls) == efts.MAX_RETRIES + 1
+    assert len(urls) == len(efts.SERVER_ERROR_RETRY_DELAYS) + 1
+    assert sleeps == list(efts.SERVER_ERROR_RETRY_DELAYS)
 
 
 class TestPartitions:
