@@ -17,6 +17,7 @@ lines, and a report is walked for ``MAX_WALKED_ROWS`` rows and no further.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -380,6 +381,11 @@ def _column_used(column: PivotColumn, rows: list[PivotRow]) -> bool:
 # -- rows ----------------------------------------------------------------------
 
 
+# The "[Abstract]" a standard label ends in, and the words a title can go without.
+_LABEL_ROLE = re.compile(r"\s*\[[^\]]*\]\s*$")
+_FILLER = frozenset({"a", "and", "consolidated", "in", "of", "the"})
+
+
 def _walk(
   model: XbrlModel,
   block: InformationBlock,
@@ -389,9 +395,11 @@ def _walk(
   """The presentation trees in order: a row per heading and per concept with a fact.
 
   A heading comes before what is under it, as does a line stated in words; a
-  number comes after, so a total reads beneath its components whichever way the tree states it: as the
-  last line under a heading (us-gaap) or as the parent of its components
-  (rs-gaap).
+  number comes after, so a total reads beneath its components whichever way the
+  tree states it: as the last line under a heading (us-gaap) or as the parent of
+  its components (rs-gaap). A heading that says nothing of its own, one that
+  repeats the section's title or a cube's ``[Line Items]``, is not a row, and
+  what is under it moves up to its place.
   """
   children: dict[str, list[Arc]] = defaultdict(list)
   targets: set[str] = set()
@@ -402,9 +410,16 @@ def _walk(
   for arcs in children.values():
     arcs.sort(key=lambda a: a.order if a.order is not None else 0.0)
   roots = [q for q in children if q not in targets] or list(children)[:1]
-  # A lone abstract root only repeats the section's name: start beneath it.
-  top = model.concepts.get(roots[0]) if len(roots) == 1 else None
-  skip_root = top is not None and top.is_abstract
+
+  def names_section(qname: str) -> bool:
+    concept = model.concepts.get(qname)
+    if concept is None or not concept.is_abstract:
+      return False
+    # A lone abstract root is the section's name, whatever its label.
+    return len(roots) == 1 or (
+      _title_words(label_for(concept, qname)) == _title_words(block.name)
+    )
+
   totals = {arc.from_qname for n in block.calculation for arc in n.arcs}
   # The cube's own scaffolding: a filer lists its domains and members in the
   # presentation tree, and none of them is a line.
@@ -441,6 +456,7 @@ def _walk(
       )
     )
     abstract = not reported and concept is not None and concept.is_abstract
+    structural = structural or (abstract and qname.endswith("LineItems"))
     row: PivotRow | None = None
     if not structural and (reported or abstract):
       row = PivotRow(
@@ -465,22 +481,30 @@ def _walk(
     leaf = (
       (concept is not None and concept.is_dimension_item)
       or qname in trail
-      or depth > MAX_DEPTH
+      or len(trail) > MAX_DEPTH
     )
     if not leaf:
       under = above if row is None else (*above, row.key)
+      beneath = depth if structural else depth + 1
       for arc in children.get(qname, []):
-        visit(arc.to_qname, depth + 1, arc.preferred_label, (*trail, qname), under)
+        visit(arc.to_qname, beneath, arc.preferred_label, (*trail, qname), under)
     if row is not None and summed:
       rows.append(row)
 
   for root in roots:
-    if skip_root:
+    if names_section(root):
       for arc in children.get(root, []):
         visit(arc.to_qname, 0, arc.preferred_label, (root,), ())
     else:
       visit(root, 0, None, (), ())
   return rows
+
+
+def _title_words(text: str) -> frozenset[str]:
+  """What a title says, whatever its order: "Statement of Cash Flows
+  [Abstract]" and "Cash Flow Statement" are one title."""
+  words = re.findall(r"\w+", _LABEL_ROLE.sub("", text).lower())
+  return frozenset(word.removesuffix("s") for word in words if word not in _FILLER)
 
 
 def role_binding(role: str | None) -> Binding | None:

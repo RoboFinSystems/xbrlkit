@@ -45,6 +45,7 @@ from xbrlkit.holon.workbook import (
 )
 from xbrlkit.model import (
   Arc,
+  Concept,
   EntityIdentity,
   FilingMeta,
   Label,
@@ -700,3 +701,42 @@ def test_a_tree_whose_lines_share_children_is_walked_to_a_ceiling() -> None:
     databook_from_holon(to_holon(absurd))
   with pytest.raises(PivotTooLargeError):
     workbook_from_holon(to_holon(absurd))
+
+
+def test_a_heading_that_only_names_the_section_or_its_cube_is_not_a_row() -> None:
+  model = _book_model()
+  for name, label in (
+    ("CashFlowsAbstract", "Statement of Cash Flows [Abstract]"),
+    ("FlowsLineItems", "Statement [Line Items]"),
+    ("SupplementalAbstract", "Supplemental Cash Flow Information [Abstract]"),
+  ):
+    model.concepts[f"us-gaap:{name}"] = Concept(
+      qname=f"us-gaap:{name}",
+      namespace="http://fasb.org/us-gaap/2024-01-31",
+      name=name,
+      pref_label=label,
+      is_abstract=True,
+    )
+
+  def arc(parent: str, child: str, order: float) -> Arc:
+    return Arc(from_qname=f"us-gaap:{parent}", to_qname=f"us-gaap:{child}", order=order)
+
+  model.networks = [
+    Network(
+      role_uri="http://acme.com/role/CashFlow",
+      definition="Cash Flow Statement",
+      kind="presentation",
+      arcs=[
+        arc("CashFlowsAbstract", "FlowsLineItems", 1.0),
+        arc("FlowsLineItems", "Cash", 1.0),
+        arc("SupplementalAbstract", "Assets", 1.0),
+      ],
+    )
+  ]
+  (section,) = pivot_sections(model)
+  rows = [(row.label, row.depth) for row in section.rows]
+  # The supplemental heading says what the title does not, so it stays.
+  assert [label for label, _ in rows][1] == (
+    "Supplemental Cash Flow Information [Abstract]"
+  )
+  assert [depth for _, depth in rows] == [0, 0, 1]
