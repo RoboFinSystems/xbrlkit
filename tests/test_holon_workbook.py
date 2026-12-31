@@ -236,6 +236,70 @@ def test_a_date_no_period_absorbs_keeps_its_own_column() -> None:
   assert section.shown == section.facts == 5
 
 
+def _balance_sheet(arcs: list[tuple[str, str]], stated: list[str]) -> PivotSection:
+  names = dict.fromkeys(name for arc in arcs for name in arc)
+  money = {"is_numeric": True, "item_type": "monetaryItemType"}
+  return _only(
+    _report(
+      concepts=[
+        _concept(n, is_abstract=True)
+        if n.endswith("Abstract")
+        else _concept(n, **money)
+        for n in names
+      ],
+      facts=[_fact(f"f{i}", n, 1.0 + i, "I-2024") for i, n in enumerate(stated)],
+      arcs=[
+        Arc(from_qname=f"us-gaap:{a}", to_qname=f"us-gaap:{b}", order=float(i))
+        for i, (a, b) in enumerate(arcs)
+      ],
+      periods=[Period(id="I-2024", period_type="instant", end=date(2024, 12, 31))],
+    )
+  )
+
+
+def test_a_total_reads_beneath_its_components_however_the_tree_states_it() -> None:
+  # rs-gaap: a total is the parent of its components, at every level.
+  parents = _balance_sheet(
+    [("Assets", "Current"), ("Current", "Cash"), ("Current", "Stock"),
+     ("Assets", "Plant")],
+    ["Assets", "Current", "Cash", "Stock", "Plant"],
+  )  # fmt: skip
+  assert [(r.label, r.depth) for r in parents.rows] == [
+    ("Cash", 2),
+    ("Stock", 2),
+    ("Current", 1),
+    ("Plant", 1),
+    ("Assets", 0),
+  ]
+  # us-gaap: a heading, and the total as the last line under it.
+  headed = _balance_sheet(
+    [("SheetAbstract", "AssetsAbstract"), ("AssetsAbstract", "Cash"),
+     ("AssetsAbstract", "Plant"), ("AssetsAbstract", "Assets")],
+    ["Cash", "Plant", "Assets"],
+  )  # fmt: skip
+  assert [r.label for r in headed.rows] == ["AssetsAbstract", "Cash", "Plant", "Assets"]
+
+
+def test_a_line_stated_in_words_stays_ahead_of_its_details() -> None:
+  model = _roll_forward()
+  model.networks[0].arcs = [
+    Arc(from_qname="us-gaap:Dividends", to_qname="us-gaap:NetIncomeLoss", order=1.0)
+  ]
+  answer = next(f for f in model.facts if f.concept_qname == "us-gaap:Dividends")
+  answer.value_kind, answer.numeric_value, answer.value_str = "text", None, "true"
+  assert [r.label for r in _only(model).rows] == ["Dividends", "NetIncomeLoss"]
+
+
+def test_an_empty_heading_is_dropped_though_a_deeper_line_follows_it() -> None:
+  # What follows the heading is under the total after it, not under it.
+  section = _balance_sheet(
+    [("Sheet", "EmptyAbstract"), ("EmptyAbstract", "Unreported"),
+     ("Sheet", "Assets"), ("Assets", "Cash")],
+    ["Assets", "Cash", "Sheet"],
+  )  # fmt: skip
+  assert [r.label for r in section.rows] == ["Cash", "Assets", "Sheet"]
+
+
 def test_a_breakdown_is_a_row_under_its_line() -> None:
   section = _only(_book_model())
   cash = next(r for r in section.rows if r.qname == "us-gaap:Cash")
@@ -449,10 +513,10 @@ def test_a_section_is_lines_by_periods_with_numbers_as_numbers(holon_text: str) 
   assert sheet.freeze_panes == "B6"
   rows = _rows(sheet)
   assert [(label, cells[0].value) for label, cells in rows.items()] == [
-    ("Assets", 1000),
     ("Cash", 250),
     ("WidgetsMember", 100),
     ("Inventory", 750),
+    ("Assets", 1000),
   ]
   assets, cash, member = rows["Assets"], rows["Cash"], rows["WidgetsMember"]
   assert assets[0].data_type == "n"

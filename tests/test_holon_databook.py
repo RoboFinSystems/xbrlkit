@@ -154,9 +154,12 @@ def test_a_section_is_a_table_of_its_consolidated_values(book: str) -> None:
   assert "## Balance Sheet" in book
   assert "| | 2024-12-31 |" in book
   # The total is the row its calculation hangs from, and reads as one.
-  assert "| **Assets** | [1,000][f1] |" in book
-  assert "| &nbsp;&nbsp;Cash | [250][f2] |" in book
-  assert "| &nbsp;&nbsp;Inventory | [750][f3] |" in book
+  # It is its components' parent in the tree, and still reads beneath them.
+  assert (
+    "| &nbsp;&nbsp;Cash | [250][f1] |\n"
+    "| &nbsp;&nbsp;Inventory | [750][f2] |\n"
+    "| **Assets** | [1,000][f3] |\n"
+  ) in book
   # The segment's 100 is a breakdown, and a breakdown is the holon's.
   assert "[100]" not in book
   assert (
@@ -210,6 +213,26 @@ def test_narrative_too_long_for_a_cell_is_shown_beneath_the_table() -> None:
   assert "<p>" not in book
 
 
+def test_the_contents_link_to_the_headings_without_html() -> None:
+  """A reader that draws no HTML prints an ``<a id>`` as text."""
+  model = _book_model()
+  for role, name in (("Notes", "Cash, Debt & Equity (Loss)"), ("Again", "Overview")):
+    model.networks.append(
+      Network(
+        role_uri=f"http://acme.com/role/{role}",
+        definition=name,
+        kind="presentation",
+        arcs=[Arc(from_qname="us-gaap:Assets", to_qname="us-gaap:Cash", order=1.0)],
+      )
+    )
+  book = to_databook(model, validate=False, **WHEN)
+  assert "<a id" not in book
+  assert "| [Balance Sheet](#balance-sheet) |" in book
+  # GitHub's rule: punctuation goes, each space is a hyphen, a repeat counts.
+  assert "| [Cash, Debt & Equity (Loss)](#cash-debt--equity-loss) |" in book
+  assert "| [Overview](#overview-1) |" in book
+
+
 # -- a value is a link to its fact ----------------------------------------------
 
 
@@ -239,8 +262,8 @@ def test_a_fact_shown_in_two_sections_is_one_link() -> None:
   )
   book = to_databook(model, validate=False, **WHEN)
   assert "## Summary" in book
-  assert book.count("[1,000][f1]") == 2
-  assert len(re.findall(r"^\[f1\]: ", book, re.M)) == 1
+  assert book.count("[1,000][f3]") == 2
+  assert len(re.findall(r"^\[f3\]: ", book, re.M)) == 1
 
 
 def test_links_can_be_left_out(holon_text: str) -> None:
@@ -281,7 +304,7 @@ def test_without_rdf_there_are_tables_and_no_graph_metadata(holon_text: str) -> 
   book = databook_from_holon(holon_text, inline_rdf=False, **WHEN)
   assert "```turtle" not in book and "<details>" not in book
   assert "graph" not in _top_keys(_front(book))
-  assert "| **Assets** | [1,000][f1] |" in book
+  assert "| **Assets** | [1,000][f3] |" in book
   assert "*These facts are in the holon's `#scene` graph, not repeated here.*" in book
 
 
