@@ -25,6 +25,7 @@ report sits under one key of its own, ``xbrl_holon``.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from collections import defaultdict
@@ -40,6 +41,7 @@ from ..check import _member_trees
 from ..information_block import InformationBlock, fact_membership, plan_blocks
 from ..model import XbrlFact, XbrlModel
 from ..namespaces import HOLON_VOCAB
+from ..text.markdown import html_to_markdown
 from . import DATASET, GRAPHS, HolonValidation, read_graphs, validate_holon
 from .pivot import PivotColumn, PivotRow, label_for, pivot_section
 
@@ -54,7 +56,6 @@ ABSENT = "absent"
 
 # A section's table stops being readable long before a holon stops being
 # useful: a section past these bounds is summarised and left to the holon.
-MAX_COLUMNS = 4
 # Members of one axis drawn across a table, for a section stated wholly in
 # breakdowns. Past this an axis is too wide to be the columns.
 MAX_MEMBER_COLUMNS = 6
@@ -66,14 +67,12 @@ MAX_DOCUMENT_ROWS = 1500
 # They are most of a filing's sections and the least read, so they are named
 # in the contents and left to the holon unless asked for.
 DETAIL_LEVELS = ("tables", "details")
-# Narrative shown under a section: how many passages, and how much of each.
-MAX_PASSAGES = 3
-PASSAGE_LENGTH = 900
 MAX_INLINE_FACTS = 250
 # A DataBook is for graph data too small to need a store; past this many
 # triples in all, the remaining sections point at the holon instead.
 MAX_INLINE_TRIPLES = 3000
-TEXT_PREVIEW = 96
+# A text longer than this is printed under its label, not in a table's cell.
+MAX_CELL_TEXT = 96
 
 # The predicates of a fact a reference block carries. The nodes they point at
 # (the element, the period, the unit) are described in the holon.
@@ -115,7 +114,6 @@ class _Section:
   facts: int
   dimensional: int
   axes: list[str]
-  truncated: bool
   # Left out of the document to keep it readable; named in its contents.
   listed_only: bool = False
   # Set for a section stated wholly in breakdowns: the table by member.
@@ -155,7 +153,6 @@ class _ByMember:
   # What every value in the table shares, said once beneath it.
   shared: list[str]
   period: str
-  other_periods: int
 
 
 def databook_from_holon(
@@ -283,8 +280,7 @@ def _sections(model: XbrlModel, *, details: bool = False) -> list[_Section]:
     # column it opens, a negated line marked for the writer to reverse.
     pivot = pivot_section(model, block, facts, periods, walked=walked)
     rows = pivot.rows[:MAX_ROWS]
-    truncated = len(pivot.rows) > MAX_ROWS
-    columns = pivot.columns[:MAX_COLUMNS]
+    columns = pivot.columns
     # A concept presented twice (cash at the start and at the end of a
     # period) is one fact shown twice.
     shown = list(
@@ -311,7 +307,6 @@ def _sections(model: XbrlModel, *, details: bool = False) -> list[_Section]:
         facts=len(facts),
         dimensional=len(dimensional),
         axes=axes,
-        truncated=truncated,
       )
     )
     if not shown and dimensional:
@@ -461,7 +456,6 @@ def _by_member(
       for pair in sorted(shared)
     ],
     period=period.label,
-    other_periods=len(columns) - 1,
   )
 
 
@@ -475,10 +469,22 @@ def _cell(fact: XbrlFact | None, *, negated: bool = False) -> str:
     return "nil"
   if fact.value_kind == "numeric" and fact.numeric_value is not None:
     return _number(fact, negated=negated)
-  text = _SPACE.sub(" ", _TAG.sub(" ", fact.value_str or "")).strip()
-  if len(text) > TEXT_PREVIEW:
-    return f"*text, {len(text):,} characters*"
-  return _escape(text)
+  return _escape(_flat_text(fact))
+
+
+def _flat_text(fact: XbrlFact) -> str:
+  text = html.unescape(_TAG.sub(" ", fact.value_str or ""))
+  return _SPACE.sub(" ", text).strip()
+
+
+def _is_passage(fact: XbrlFact | None) -> bool:
+  """Whether the fact is text to print under its label, not in a cell."""
+  return (
+    fact is not None
+    and not fact.is_nil
+    and fact.value_kind != "numeric"
+    and len(_flat_text(fact)) > MAX_CELL_TEXT
+  )
 
 
 def _linked(
@@ -495,7 +501,16 @@ def _linked(
   IRI is written once beneath the table. This is the DataBook's form of
   inline tagging: the number a person reads *is* the fact in the holon.
   """
-  text = _cell(fact, negated=negated)
+  return _link(_cell(fact, negated=negated), fact, fact_nodes, labels, defined)
+
+
+def _link(
+  text: str,
+  fact: XbrlFact | None,
+  fact_nodes: dict[str, URIRef],
+  labels: dict[str, str],
+  defined: list[str],
+) -> str:
   if fact is None or not text:
     return text
   node = fact_nodes.get(fact.id)
@@ -844,63 +859,47 @@ def _body(
   blocks: list[tuple[_Section, _Rdf | None]],
   fact_nodes: dict[str, URIRef],
 ) -> str:
-  where = f"[`{href}`]({href})" if href else f"`{root}`"
-  out: list[str] = [
-    f"# {title}",
-    "",
-    "## Overview",
-    "",
-    (
-      "This is a report as a document to read. Each section below is one "
-      "information block of the report: a table of its consolidated values, "
-      "and beneath it the same facts as RDF. It is a **projection of the "
-      f"report's holon** ({where}), and the holon holds everything this "
-      "leaves out: how each section is arranged, the roll-ups the values must "
-      "obey, the breakdowns by segment or other axis, and, where the producer "
-      "attached it, the ledger behind each figure."
-    ),
-    "",
-  ]
-  if blocks:
-    out += ["| Section | Facts | Shown here |", "|---|---:|---:|"]
-    anchors = _anchors(
-      [title, "Overview", *(s.title for s, _ in blocks if not s.listed_only)]
-    )[2:]
-    drawn = iter(anchors)
-    for section, _ in blocks:
-      if section.listed_only:
-        out.append(f"| {_escape(section.title)} | {section.facts:,} | in the holon |")
-      else:
-        out.append(
-          f"| [{_escape(section.title)}](#{next(drawn)}) | {section.facts:,} | "
-          f"{len(section.shown):,} |"
-        )
-    out.append("")
-    left = sum(1 for section, _ in blocks if section.listed_only)
-    if left:
-      out += [
-        (
-          f"{_count(left, 'section')} {'is' if left == 1 else 'are'} named above "
-          "and not drawn here: the tables "
-          "and details behind the notes, and anything past about "
-          f"{MAX_DOCUMENT_ROWS:,} rows, so that this stays a document to read. "
-          "Every one of them is in the holon."
-        ),
-        "",
-      ]
-  else:
-    out += ["The report has no section with facts to show.", ""]
-
   # One label per fact across the document, so a fact shown in two sections
   # is the same link in both.
   labels: dict[str, str] = {}
-  for section, rdf in blocks:
-    if not section.listed_only:
-      out += _section_markdown(section, rdf, root, fact_nodes, labels)
-
+  drawn = [
+    _section_markdown(section, rdf, root, fact_nodes, labels)
+    for section, rdf in blocks
+    if not section.listed_only
+  ]
+  out = [f"# {title}", ""]
+  if blocks:
+    out += ["## Contents", "", "| Section | Facts | Shown here |", "|---|---:|---:|"]
+    # A text block has headings of its own, and they count in a repeat.
+    headings = [_headings(lines) for lines in drawn]
+    anchors = _anchors([title, "Contents", *(h for own in headings for h in own)])
+    at = 2
+    own = iter(headings)
+    for section, _ in blocks:
+      name = _escape(section.title)
+      if section.listed_only:
+        out.append(f"| {name} | {section.facts:,} | in the holon |")
+        continue
+      out.append(
+        f"| [{name}](#{anchors[at]}) | {section.facts:,} | {len(section.shown):,} |"
+      )
+      at += len(next(own))
+    out.append("")
+  for lines in drawn:
+    out += lines
   out += _validation_markdown(validation)
   out += _holon_markdown(root, href, digest, graphs)
   return "\n".join(out).rstrip() + "\n"
+
+
+def _headings(lines: list[str]) -> list[str]:
+  """The headings in a section's Markdown, as a reader sees them."""
+  found = [
+    match.group(1)
+    for line in "\n".join(lines).split("\n")
+    if (match := re.match(r"#{1,6} (.+)$", line))
+  ]
+  return [re.sub(r"\\(.)", r"\1", text) for text in found]
 
 
 def _anchors(headings: list[str]) -> list[str]:
@@ -949,79 +948,55 @@ def _section_markdown(
     out.append("")
     if defined:
       out += [*defined, ""]
-  elif section.rows and section.columns:
-    header = " | ".join(c.label for c in section.columns)
+  elif rows := _table_rows(section):
+    # A period in which the section states only text has no column.
+    columns = [
+      c
+      for c in section.columns
+      if any(c.key in r.values and not _is_passage(r.values[c.key]) for r in rows)
+    ]
+    header = " | ".join(c.label for c in columns)
     out += [
       f"| | {header} |",
-      "|---|" + "---:|" * len(section.columns),
+      "|---|" + "---:|" * len(columns),
     ]
     # Where each value's link goes. Written once, under the first table that
     # shows the fact; a renderer hides these lines and resolves the links.
     defined: list[str] = []
-    for row in section.rows:
+    for row in rows:
       label = "&nbsp;&nbsp;" * row.depth + _escape(row.label)
       if row.abstract or row.total:
         label = "&nbsp;&nbsp;" * row.depth + f"**{_escape(row.label)}**"
       cells = " | ".join(
-        _linked(row.values.get(c.key), fact_nodes, labels, defined, negated=row.negated)
-        for c in section.columns
+        ""
+        if _is_passage(fact := row.values.get(c.key))
+        else _linked(fact, fact_nodes, labels, defined, negated=row.negated)
+        for c in columns
       )
       out.append(f"| {label} | {cells} |")
     out.append("")
     if defined:
       out += [*defined, ""]
-  else:
-    out += ["No consolidated value in this section; see the holon.", ""]
 
-  out += _passages(section)
+  out += _passages(section, fact_nodes, labels)
 
-  notes: list[str] = []
-  if section.truncated:
-    notes.append(
-      f"The table stops at {MAX_ROWS} rows; the section continues in the holon."
-    )
-  if table is not None:
-    notes.append(
-      "Every value in this section belongs to a breakdown, so the table is "
-      f"drawn by `{table.axis}`, a column for each member."
-    )
-    if table.shared:
-      notes.append(f"Every value is also: {'; '.join(table.shared)}.")
-    if table.other_periods:
-      notes.append(
-        f"{_count(table.other_periods, 'other period')} of this section "
-        f"{'is' if table.other_periods == 1 else 'are'} in the holon."
-      )
-    left = section.facts - len(section.shown)
-    if left > 0:
-      notes.append(
-        f"{_count(left, 'further fact')} of this section "
-        f"{'is' if left == 1 else 'are'} in the holon's `#scene` graph."
-      )
-  elif section.dimensional:
-    axes = ", ".join(f"`{a}`" for a in section.axes[:6])
-    more = f" and {len(section.axes) - 6} more" if len(section.axes) > 6 else ""
-    notes.append(
-      f"{_count(section.dimensional, 'further fact')} "
-      f"{'breaks' if section.dimensional == 1 else 'break'} these values out by "
-      f"{axes}{more}. They are in the holon's `#scene` graph."
-    )
-  notes.append(f"Section role: `{section.block.role_uri}`")
-  out += [f"- {note}" for note in notes] + [""]
+  # What the section states and this document does not print, and no more.
+  if table is not None and table.shared:
+    out += [f"{'; '.join(table.shared)}", ""]
+  left = section.facts - len(section.shown)
+  if left > 0:
+    axes = ", ".join(f"`{a}`" for a in section.axes) if table is None else ""
+    split = "" if left == section.dimensional else f"{section.dimensional:,} of them "
+    by = f", {split}by {axes}" if axes and section.dimensional else ""
+    out += [f"*In the holon: {_count(left, 'more fact')}{by}.*", ""]
 
-  if (rdf is None or not rdf.facts) and any(
-    f.value_kind == "numeric" for f in section.shown
-  ):
-    out += ["*These facts are in the holon's `#scene` graph, not repeated here.*", ""]
   if rdf is not None:
-    holds = f" and {_count(rdf.facts, 'fact')} above" if rdf.facts else ""
     out += [
       "<details>",
-      f"<summary>RDF: the information block{holds} ({rdf.triples:,} triples)</summary>",
+      f"<summary>RDF ({rdf.triples:,} triples)</summary>",
       "",
       f"<!-- databook:id: {section.slug}-block -->",
-      f"<!-- databook:label: {section.title}: the information block"
-      f"{' and the facts in the table above' if rdf.facts else ''} -->",
+      f"<!-- databook:label: {section.title} -->",
       # Not ``databook:graph``, which is where a tool loads the block.
       f"<!-- xbrl:source-graph: {root}#scene -->",
       "<!-- mode=reference -->",
@@ -1029,51 +1004,62 @@ def _section_markdown(
       rdf.turtle,
       "```",
       "",
-      "The structure the block names, which says how it is arranged and adds "
-      "up, is in the holon, as are the element, period and unit of each fact.",
-      "",
       "</details>",
       "",
     ]
   return out
 
 
-def _passages(section: _Section) -> list[str]:
-  """The section's narrative, where its facts are text too long for a cell."""
-  newest = section.columns[0].key if section.columns else None
-  out: list[str] = []
-  shown = 0
-  for row in section.rows:
-    fact = row.values.get(newest or "")
-    if fact is None or fact.value_kind == "numeric" or fact.is_nil:
-      continue
-    text = _SPACE.sub(" ", _TAG.sub(" ", fact.value_str or "")).strip()
-    if len(text) <= TEXT_PREVIEW:
-      continue
-    if shown == MAX_PASSAGES:
-      out += ["*Further passages are in the holon.*", ""]
-      break
-    shown += 1
-    excerpt = (
-      text if len(text) <= PASSAGE_LENGTH else text[:PASSAGE_LENGTH].rsplit(" ", 1)[0]
+def _table_rows(section: _Section) -> list[PivotRow]:
+  """The rows of the section's table: each line with a value for a cell, and
+  the headings over them."""
+  lines = [
+    row
+    for row in section.rows
+    if any(
+      c.key in row.values and not _is_passage(row.values[c.key])
+      for c in section.columns
     )
-    more = "" if len(text) <= PASSAGE_LENGTH else " *[continues in the holon]*"
-    out += [f"**{_escape(row.label)}**", "", f"> {excerpt}{more}", ""]
+  ]
+  headed = {key for row in lines for key in row.above}
+  kept = {row.key for row in lines}
+  return [row for row in section.rows if row.key in (headed if row.abstract else kept)]
+
+
+def _passages(
+  section: _Section, fact_nodes: dict[str, URIRef], labels: dict[str, str]
+) -> list[str]:
+  """The section's text blocks, whole and as their author set them out."""
+  out: list[str] = []
+  printed: set[str] = set()
+  newest = max((c.end for c in section.columns if c.end), default=None)
+  for row in section.rows:
+    texts = [
+      (column, fact)
+      for column in section.columns
+      if _is_passage(fact := row.values.get(column.key)) and fact is not None
+    ]
+    for column, fact in texts:
+      if fact.id in printed:
+        continue
+      printed.add(fact.id)
+      defined: list[str] = []
+      label = _link(_escape(row.label), fact, fact_nodes, labels, defined)
+      # Said where a reader could take the text for the report's own period.
+      dated = len(texts) > 1 or column.end != newest
+      when = f" ({column.label})" if dated else ""
+      out += [f"**{label}**{when}", ""]
+      if defined:
+        out += [*defined, ""]
+      out += [html_to_markdown(fact.value_str or "", heading_level=3), ""]
   return out
 
 
 def _validation_markdown(validation: HolonValidation | None) -> list[str]:
   if validation is None:
     return []
-  verdict = (
-    "conforms to the holon format" if validation.conforms else "does not conform"
-  )
   out = [
     "## Validation",
-    "",
-    f"The holon this was written from **{verdict}**. Each named graph is "
-    "checked against its own SHACL shapes, and the graphs together for "
-    "references that cross them.",
     "",
     "| Graph | Verdict | Triples | Violations | Warnings |",
     "|---|---|---:|---:|---:|",
@@ -1097,17 +1083,11 @@ def _validation_markdown(validation: HolonValidation | None) -> list[str]:
     out += [f"The report could not be read back: {validation.unreadable}", ""]
   elif validation.check is not None:
     check = validation.check
-    state = (
-      "holds together"
-      if check.ok
-      else f"has {len(check.problems)} inconsistencies of its own"
-    )
+    problems = "" if check.ok else f"; {_count(len(check.problems), 'problem')}"
     out += [
       (
-        f"Read back, the report **{state}**: {check.facts:,} facts, "
-        f"{check.calculations_footed:,} of {check.calculations_checked:,} "
-        "calculations foot. This is a check that the report agrees with "
-        "itself, not that it is complete or true."
+        f"{_count(check.facts, 'fact')}; {check.calculations_footed:,} of "
+        f"{check.calculations_checked:,} calculations foot{problems}."
       ),
       "",
     ]
@@ -1117,44 +1097,20 @@ def _validation_markdown(validation: HolonValidation | None) -> list[str]:
 def _holon_markdown(
   root: str, href: str | None, digest: str, graphs: dict[str, Graph]
 ) -> list[str]:
-  about = {
-    "scene": "what the report states: the facts and what each points at",
-    "projection": "how it is arranged: structures, presentation and definition arcs",
-    "boundary": "the roll-ups the facts must obey: calculation arcs",
-    "lineage": "the ledger behind the facts: contributions, lines, entries, events",
-  }
-  here = {
-    PROJECTED: "projected: the tables and Turtle blocks above",
-    REFERENCED: "in the holon only",
-    ABSENT: "not in this holon",
-  }
   out = [
     "## The holon",
-    "",
-    "Everything in this document comes from one file, and the file has more.",
     "",
     f"- **Report**: `{root}`",
     *([f"- **Holon**: [`{href}`]({href})"] if href else []),
     f"- **SHA-256**: `{digest}`",
     "",
-    "| Named graph | Holds | Triples | In this document |",
-    "|---|---|---:|---|",
+    "| Named graph | Triples | In this document |",
+    "|---|---:|---|",
   ]
   for name in GRAPHS:
     triples = f"{len(graphs[name]):,}" if name in graphs else ""
-    out.append(
-      f"| `{root}#{name}` | {about[name]} | {triples} | "
-      f"{here[_disposition(name, graphs)]} |"
-    )
-  out += [
-    "",
-    (
-      "To read the whole report: `xbrlkit view <holon>` opens it rendered, "
-      "`xbrlkit serve` puts it behind tools a model can call, and "
-      "`xbrlkit validate <holon>` repeats the check above."
-    ),
-    "",
-  ]
+    out.append(f"| `{root}#{name}` | {triples} | {_disposition(name, graphs)} |")
+  out.append("")
   return out
 
 

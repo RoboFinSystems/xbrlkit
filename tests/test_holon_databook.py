@@ -23,7 +23,7 @@ from tests.test_holon_validate import ROLE, _graph, _model, _typed
 from xbrlkit.cli import main
 from xbrlkit.holon import validate_holon
 from xbrlkit.holon.databook import databook_from_holon, to_databook
-from xbrlkit.model import Arc, Concept, Network, XbrlFact, XbrlModel
+from xbrlkit.model import Arc, Concept, Network, Period, XbrlFact, XbrlModel
 from xbrlkit.serialize import to_holon
 
 RS = Namespace("https://robosystems.ai/vocab/")
@@ -163,10 +163,8 @@ def test_a_section_is_a_table_of_its_consolidated_values(book: str) -> None:
   # The segment's 100 is a breakdown, and a breakdown is the holon's.
   assert "[100]" not in book
   assert (
-    "1 further fact breaks these values out by `us-gaap:StatementBusinessSegmentsAxis`"
-    in book
+    "*In the holon: 1 more fact, by `us-gaap:StatementBusinessSegmentsAxis`.*" in book
   )
-  assert f"Section role: `{ROLE}`" in book
 
 
 def test_a_value_reads_to_the_places_it_is_stated_to() -> None:
@@ -183,7 +181,7 @@ def test_a_value_reads_to_the_places_it_is_stated_to() -> None:
   assert "| &nbsp;&nbsp;Inventory | 750.125 |" in plain
 
 
-def test_narrative_too_long_for_a_cell_is_shown_beneath_the_table() -> None:
+def _with_policy(value: str) -> XbrlModel:
   model = _model()
   model.concepts["us-gaap:Policy"] = Concept(
     qname="us-gaap:Policy",
@@ -192,31 +190,94 @@ def test_narrative_too_long_for_a_cell_is_shown_beneath_the_table() -> None:
     period_type="instant",
     pref_label="Inventory policy",
   )
-  passage = "<p>Inventory is carried at cost, first in first out. </p>" * 30
   model.facts.append(
     XbrlFact(
       id="t1",
       concept_qname="us-gaap:Policy",
       period_id="I-2024",
       entity_cik="0001234567",
-      value_str=passage,
+      value_str=value,
       value_kind="text",
     )
   )
   model.networks[0].arcs.append(
     Arc(from_qname="us-gaap:Assets", to_qname="us-gaap:Policy", order=3.0)
   )
+  return model
+
+
+def test_a_text_block_is_printed_whole_as_its_author_set_it_out() -> None:
+  passage = (
+    "<h1>Inventory &amp; cost</h1>"
+    + "<p>Carried at cost, <b>first in first out</b>.</p>" * 60
+    + "<table><tr><th>Item</th><th>Term</th></tr>"
+    "<tr><td>Cover</td><td>12 months</td></tr></table><p>The last word.</p>"
+  )
+  book = to_databook(_with_policy(passage), validate=False, **WHEN)
+  # Under its label, which links to the fact; not in the table of values.
+  assert re.search(r"^\*\*\[Inventory policy\]\[f\d+\]\*\*$", book, re.M)
+  assert "Inventory policy |" not in book
+  assert "\n### Inventory & cost\n" in book
+  assert book.count("Carried at cost, **first in first out**.") == 60
+  assert "| Cover | 12 months |" in book
+  assert "\nThe last word.\n" in book
+  assert "<p>" not in book and "&amp;" not in book
+
+
+def test_a_short_text_stays_in_its_cell() -> None:
+  book = to_databook(_with_policy("At cost &amp; FIFO"), validate=False, **WHEN)
+  assert re.search(r"Inventory policy \| \[At cost & FIFO\]\[f\d+\] \|", book)
+
+
+def test_the_document_adds_no_narration(book: str) -> None:
+  """What a report says is its author's to say. Outside the fences, a line of
+  prose is a value, a verdict's counts, or what the holon has besides."""
+  body = re.sub(
+    r"```turtle.*?```", "", book[book.index("\n---\n", 4) + 5 :], flags=re.S
+  )
+  markup = ("#", "|", "[", "<", "- **")
+  prose = [line for line in body.splitlines() if line and not line.startswith(markup)]
+  assert prose == [
+    "*In the holon: 1 more fact, by `us-gaap:StatementBusinessSegmentsAxis`.*",
+    "4 facts; 1 of 1 calculations foot.",
+  ]
+
+
+def test_every_period_of_a_section_is_a_column() -> None:
+  model = _model()
+  for year in range(2017, 2024):
+    model.periods.append(
+      Period(id=f"I-{year}", period_type="instant", end=date(year, 12, 31))
+    )
+    for fact in [f for f in model.facts if f.period_id == "I-2024" and not f.dims]:
+      model.facts.append(
+        fact.model_copy(update={"id": f"{fact.id}-{year}", "period_id": f"I-{year}"})
+      )
   book = to_databook(model, validate=False, **WHEN)
-  assert "| &nbsp;&nbsp;Inventory policy | [*text, " in book
-  assert "**Inventory policy**\n\n> Inventory is carried at cost" in book
-  assert "*[continues in the holon]*" in book
-  assert "<p>" not in book
+  heads = " | ".join(f"{year}-12-31" for year in range(2024, 2016, -1))
+  assert f"| | {heads} |" in book
+
+
+def test_a_text_blocks_heading_does_not_take_a_sections_anchor() -> None:
+  text = "<h2>Summary</h2><p>" + "Words of the author. " * 10 + "</p>"
+  model = _with_policy(text)
+  model.networks.append(
+    Network(
+      role_uri="http://acme.com/role/Summary",
+      definition="Summary",
+      kind="presentation",
+      arcs=[Arc(from_qname="us-gaap:Assets", to_qname="us-gaap:Cash", order=1.0)],
+    )
+  )
+  book = to_databook(model, validate=False, **WHEN)
+  assert "\n#### Summary\n" in book and "\n## Summary\n" in book
+  assert "| [Summary](#summary-1) |" in book
 
 
 def test_the_contents_link_to_the_headings_without_html() -> None:
   """A reader that draws no HTML prints an ``<a id>`` as text."""
   model = _book_model()
-  for role, name in (("Notes", "Cash, Debt & Equity (Loss)"), ("Again", "Overview")):
+  for role, name in (("Notes", "Cash, Debt & Equity (Loss)"), ("Again", "Contents")):
     model.networks.append(
       Network(
         role_uri=f"http://acme.com/role/{role}",
@@ -230,7 +291,7 @@ def test_the_contents_link_to_the_headings_without_html() -> None:
   assert "| [Balance Sheet](#balance-sheet) |" in book
   # GitHub's rule: punctuation goes, each space is a hyphen, a repeat counts.
   assert "| [Cash, Debt & Equity (Loss)](#cash-debt--equity-loss) |" in book
-  assert "| [Overview](#overview-1) |" in book
+  assert "| [Contents](#contents-1) |" in book
 
 
 # -- a value is a link to its fact ----------------------------------------------
@@ -287,7 +348,7 @@ def test_each_reference_block_is_addressed_and_names_its_source(book: str) -> No
   assert [b["id"] for b in blocks] == ["balance-sheet-block"]
   assert blocks[0]["graph"] == f"{REPORT}#scene"
   # Folded, so a plain Markdown reader shows the table first.
-  assert "<details>\n<summary>RDF: the information block and 3 facts above" in book
+  assert "<details>\n<summary>RDF (" in book
 
 
 def test_nothing_names_the_scene_as_the_graph_to_load_into(book: str) -> None:
@@ -336,8 +397,6 @@ def test_a_section_past_the_ceiling_still_names_its_block(
   inline = _inline(book)
   assert len(set(inline.subjects(RDF.type, RS.InformationBlock))) == 1
   assert not set(inline.subjects(RDF.type, RS.Fact))
-  assert "<summary>RDF: the information block (" in book
-  assert "*These facts are in the holon's `#scene` graph, not repeated here.*" in book
 
 
 def test_without_rdf_there_are_tables_and_no_graph_metadata(holon_text: str) -> None:
@@ -345,7 +404,6 @@ def test_without_rdf_there_are_tables_and_no_graph_metadata(holon_text: str) -> 
   assert "```turtle" not in book and "<details>" not in book
   assert "graph" not in _top_keys(_front(book))
   assert "| **Assets** | [1,000][f3] |" in book
-  assert "*These facts are in the holon's `#scene` graph, not repeated here.*" in book
 
 
 # -- the verdict travels with it ------------------------------------------------
@@ -360,12 +418,9 @@ def test_the_validation_verdict_is_in_the_frontmatter_and_the_body(book: str) ->
   )
   assert "      calculations_footed: 1" in verdict
   assert "## Validation" in book
-  assert "**conforms to the holon format**" in book
+  assert "| `#scene` | conforms |" in book
   assert "| `#lineage` | absent |" in book
-  assert (
-    "Read back, the report **holds together**: 4 facts, 1 of 1 calculations foot"
-    in book
-  )
+  assert "4 facts; 1 of 1 calculations foot." in book
   shapes = front[front.index("shapes:") : front.index("process:")]
   assert "/shapes/scene" in shapes and "/shapes/lineage" not in shapes
 
@@ -375,7 +430,6 @@ def test_a_holon_that_does_not_conform_says_so(holon_text: str) -> None:
   del _typed(_graph(doc, "projection"), "rs:Structure")[0]["roleUri"]
   broken = json.dumps(doc)
   book = databook_from_holon(broken, **WHEN)
-  assert "**does not conform**" in book
   assert "| `#projection` | fails |" in book
   assert "    conforms: false" in _front(book)
 
@@ -383,7 +437,7 @@ def test_a_holon_that_does_not_conform_says_so(holon_text: str) -> None:
 def test_a_verdict_can_be_passed_in_or_left_out(holon_text: str) -> None:
   verdict = validate_holon(holon_text, check=False)
   book = databook_from_holon(holon_text, validation=verdict, **WHEN)
-  assert "## Validation" in book and "Read back" not in book
+  assert "## Validation" in book and "calculations foot" not in book
   bare = databook_from_holon(holon_text, validate=False, **WHEN)
   assert "## Validation" not in bare
   assert "shapes" not in _top_keys(_front(bare))
@@ -441,7 +495,6 @@ def test_a_filings_detail_sections_are_named_and_left_to_the_holon() -> None:
   assert "## Balance Sheet" in book
   assert "## Debt (Details)" not in book
   assert "| Debt (Details) | 1 | in the holon |" in book
-  assert "1 section is named above and not drawn here" in book
   assert '{id: "debt-details", name: "Debt (Details)", facts: 1, drawn: false}' in book
   assert "[400]" not in book
 
@@ -450,15 +503,15 @@ def test_details_can_be_asked_for() -> None:
   book = to_databook(_with_details(), validate=False, details=True, **WHEN)
   assert "## Debt (Details)" in book
   assert "| Debt | [400][" in book
-  assert "not drawn here" not in book
+  assert "| in the holon |" not in book
 
 
 def test_the_document_ends_by_pointing_at_the_holon(book: str, holon_text: str) -> None:
   tail = book[book.index("## The holon") :]
   assert "[`acme.holon.jsonld`](acme.holon.jsonld)" in tail
   assert hashlib.sha256(holon_text.encode()).hexdigest() in tail
-  assert f"| `{REPORT}#boundary` |" in tail and "in the holon only" in tail
-  assert f"| `{REPORT}#lineage` |" in tail and "not in this holon" in tail
+  assert f"| `{REPORT}#boundary` |" in tail and "| referenced |" in tail
+  assert f"| `{REPORT}#lineage` |" in tail and "| absent |" in tail
 
 
 def test_a_lineage_graph_is_referenced_never_copied(holon_text: str) -> None:
@@ -533,3 +586,15 @@ def test_a_roll_forward_reads_as_the_workbook_draws_it() -> None:
     "| Dividends | (20) |",
     "| **Equity, ending** | 130 |",
   ]
+
+
+def test_a_text_from_an_earlier_period_says_which() -> None:
+  model = _with_policy("Words of the author. " * 10)
+  assert "**[Inventory policy][" in (book := to_databook(model, validate=False, **WHEN))
+  assert "]** (" not in book
+  model.periods.append(
+    Period(id="I-2023", period_type="instant", end=date(2023, 12, 31))
+  )
+  model.facts[-1].period_id = "I-2023"
+  book = to_databook(model, validate=False, **WHEN)
+  assert re.search(r"\*\*\[Inventory policy\]\[f\d+\]\*\* \(2023-12-31\)", book)
