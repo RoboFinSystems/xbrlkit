@@ -268,6 +268,11 @@ of each graph it carries:
 | `#scene` | *projected*: each section as a table of its consolidated values, and the same facts beneath it as a Turtle block |
 | `#projection`, `#boundary`, `#lineage` | *referenced*: named by IRI, with their size; the content is in the holon |
 
+Nothing in it names `#scene` as a graph to load into (`databook:graph`, or
+`graph.named_graph` in the frontmatter). A DataBook tool replaces the graph it
+loads into, and an extract would take the place of the whole. Loaded, the
+blocks go to graphs of the DataBook's own and join the holon by IRI.
+
 So the two go together and neither contains the other. The DataBook's process
 stamp names the holon as its primary input, by IRI and by SHA-256, and the
 document ends by pointing at it. Whoever wants the breakdown by segment, the
@@ -297,17 +302,20 @@ What a DataBook holds:
   reference-style link whose target, written once beneath the table, is the
   fact's IRI in the holon. It is the DataBook's form of inline tagging: what a
   person reads *is* the fact. `--no-links` writes plain values.
-- **A reference block per section** (`mode=reference`, folded): the facts in
-  the table as Turtle, addressed by `databook:id` and bound for the holon's
-  `#scene` graph. Every triple in a block is a triple of the holon.
+- **A reference block per section** (`mode=reference`, folded): the section's
+  `rs:InformationBlock` and the facts in the table, as Turtle addressed by
+  `databook:id`. The block names the fact set its facts belong to and the
+  structure that defines how they are arranged and add up; the structure is
+  described in the holon only. Every triple is a triple of `#scene`, which the
+  block names as its `xbrl:source-graph`.
 - **The verdict**: each graph against its shapes, and the report read back.
 - **The holon**: where it is, its digest, and what each graph holds.
 
 It is meant to stay a document. A filing's "(Tables)" and "(Details)" roles,
 the workings behind its notes, are named in the contents and left to the
 holon unless `--details` asks for them; a section stops at 400 rows and the
-document at about 1,500; and the Turtle stops at about 3,000 triples, after
-which sections point at the holon instead. `--no-rdf` writes the tables alone.
+document at about 1,500; and past about 3,000 triples a section's Turtle
+names its information block and leaves the facts to the holon. `--no-rdf` writes the tables alone.
 
 ## How the format changes
 

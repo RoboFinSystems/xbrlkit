@@ -7,8 +7,10 @@ made). This module writes one *from* a holon, and the DataBook says so: its
 process stamp names the holon as its primary input, by IRI and by digest.
 
 It is a projection, not a copy. Each section of the report becomes a table of
-its consolidated values, with the same facts beside it as a small Turtle block
-a processor can load into the holon's ``#scene`` graph. A section stated
+its consolidated values, with the same facts beside it as a small Turtle block.
+A section is one information block, and the Turtle says so: the block node
+names the fact set its facts belong to and the structure that defines how they
+are arranged and add up, which is in the holon. A section stated
 wholly in breakdowns, as a government's statements are (every value belongs to
 a column: governmental activities, a fund), has no consolidated value to show,
 so its table takes one axis as its columns instead. The arrangement, the
@@ -30,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
-from rdflib import RDF, XSD, Graph, Namespace, URIRef
+from rdflib import RDF, SKOS, XSD, Graph, Namespace, URIRef
 
 from .. import __version__
 from ..deserialize.holon import from_holon_report
@@ -77,12 +79,23 @@ TEXT_PREVIEW = 96
 # (the element, the period, the unit) are described in the holon.
 _FACT_PREDICATES = (
   RDF.type,
+  RS.factSet,
   RS.element,
   RS.period,
   RS.unit,
   RS.numericValue,
   RS.decimals,
   RS.factType,
+)
+
+# The predicates of a section's information block: what it is, the fact set that
+# says what it states, and the structure that says how it is rendered.
+_BLOCK_PREDICATES = (
+  RDF.type,
+  SKOS.prefLabel,
+  RS.blockType,
+  RS.factSet,
+  RS.structure,
 )
 
 _TAG = re.compile(r"<[^>]+>")
@@ -107,6 +120,16 @@ class _Section:
   listed_only: bool = False
   # Set for a section stated wholly in breakdowns: the table by member.
   by_member: _ByMember | None = None
+
+
+@dataclass
+class _Rdf:
+  """A section's Turtle: its information block, and the facts it shows."""
+
+  turtle: str
+  triples: int
+  subjects: set[URIRef]
+  facts: int
 
 
 @dataclass
@@ -172,18 +195,26 @@ def databook_from_holon(
     for node in scene.subjects(RDF.type, RS.Fact)
     if isinstance(node, URIRef)
   }
-  blocks: list[tuple[_Section, str | None, int]] = []
+  block_nodes = _block_nodes(graphs)
+  blocks: list[tuple[_Section, _Rdf | None]] = []
   inline_triples = 0
   inline_subjects: set[URIRef] = set()
   for section in sections:
-    turtle, count, subjects = (
-      _reference_block(scene, section, fact_nodes)
-      if inline_rdf and not section.listed_only and inline_triples < MAX_INLINE_TRIPLES
-      else (None, 0, set())
+    rdf = (
+      _reference_block(
+        scene,
+        section,
+        block_nodes.get(section.block.role_uri, []),
+        # Past the ceiling a section still says which block it is.
+        fact_nodes if inline_triples < MAX_INLINE_TRIPLES else {},
+      )
+      if inline_rdf and not section.listed_only
+      else None
     )
-    inline_triples += count
-    inline_subjects |= subjects
-    blocks.append((section, turtle, count))
+    if rdf is not None:
+      inline_triples += rdf.triples
+      inline_subjects |= rdf.subjects
+    blocks.append((section, rdf))
 
   stamp = (timestamp or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
   made = created or model.filing.filing_date or model.filing.report_date or stamp.date()
@@ -513,50 +544,77 @@ def _escape(text: str) -> str:
 # -- the Turtle beside a table -------------------------------------------------
 
 
+def _block_nodes(graphs: dict[str, Graph]) -> dict[str, list[URIRef]]:
+  """The information blocks of the holon by the role their structure is for."""
+  scene, projection = graphs.get("scene", Graph()), graphs.get("projection", Graph())
+  nodes: dict[str, list[URIRef]] = defaultdict(list)
+  for node in scene.subjects(RDF.type, RS.InformationBlock):
+    if isinstance(node, URIRef):
+      for structure in scene.objects(node, RS.structure):
+        for role in projection.objects(structure, RS.roleUri):
+          nodes[str(role)].append(node)
+  return {role: sorted(set(found)) for role, found in nodes.items()}
+
+
 def _reference_block(
-  scene: Graph, section: _Section, fact_nodes: dict[str, URIRef]
-) -> tuple[str | None, int, set[URIRef]]:
-  """The facts a section's table shows, as Turtle for the ``#scene`` graph."""
+  scene: Graph,
+  section: _Section,
+  block_nodes: list[URIRef],
+  fact_nodes: dict[str, URIRef],
+) -> _Rdf | None:
+  """A section's information block and the facts its table shows, as Turtle.
+
+  Every statement is one the holon's ``#scene`` graph makes. The block is
+  there whether or not its facts are: a section of text, or one with too many
+  facts to repeat, still names its fact set and its structure.
+  """
   numeric = [
     f
     for f in section.shown
     if f.value_kind == "numeric" and f.numeric_value is not None
   ]
-  if not numeric or len(numeric) > MAX_INLINE_FACTS:
-    return None, 0, set()
+  facts: dict[URIRef, None] = {}
+  if len(numeric) <= MAX_INLINE_FACTS:
+    for fact in sorted(numeric, key=lambda f: f.id):
+      if (node := fact_nodes.get(fact.id)) is not None:
+        facts[node] = None
+  if not block_nodes and not facts:
+    return None
   graph = Graph()
   for prefix, namespace in scene.namespaces():
     graph.bind(prefix, namespace, replace=True)
   graph.bind("rs", RS, replace=True)
+  graph.bind("skos", SKOS, replace=True)
   graph.bind("xsd", XSD, replace=True)
   names = graph.namespace_manager
-  subjects: set[URIRef] = set()
   statements: list[str] = []
   triples = 0
-  for fact in sorted(numeric, key=lambda f: f.id):
-    node = fact_nodes.get(fact.id)
-    if node is None or node in subjects:
-      continue
-    subjects.add(node)
+  for node, predicates in (
+    *((n, _BLOCK_PREDICATES) for n in block_nodes),
+    *((n, _FACT_PREDICATES) for n in facts),
+  ):
     # Written by hand, not by a serializer: one would rewrite 124000 as
     # 124000.0, and a block has to say exactly what the holon says.
     pairs = [
       ("a" if predicate == RDF.type else predicate.n3(names), value.n3(names))
-      for predicate in _FACT_PREDICATES
+      for predicate in predicates
       for value in sorted(scene.objects(node, predicate), key=str)
     ]
     triples += len(pairs)
     body = " ;\n".join(f"    {predicate} {value}" for predicate, value in pairs)
     statements.append(f"{node.n3(names)}\n{body} .")
-  if not statements:
-    return None, 0, set()
   text = "\n\n".join(statements)
   prefixes = [
     f"@prefix {prefix}: <{namespace}> ."
     for prefix, namespace in sorted(graph.namespaces())
     if re.search(rf"(?<![\w<]){re.escape(prefix)}:", text)
   ]
-  return "\n".join(prefixes) + "\n\n" + text, triples, subjects
+  return _Rdf(
+    turtle="\n".join(prefixes) + "\n\n" + text,
+    triples=triples,
+    subjects={*block_nodes, *facts},
+    facts=len(facts),
+  )
 
 
 # -- frontmatter ---------------------------------------------------------------
@@ -628,9 +686,11 @@ def _frontmatter(
     "subject": ["financial report", "XBRL", "holon"],
   }
   if inline_triples:
+    # No ``named_graph``: a DataBook tool loads the document into the graph
+    # named there, in place of what it holds, and this is an extract of
+    # ``#scene``. ``process.inputs`` and ``xbrl_holon`` name the source.
     front["graph"] = {
       "namespace": HOLON_VOCAB,
-      "named_graph": f"{root}#scene",
       "triple_count": inline_triples,
       "subjects": inline_subjects,
       "rdf_version": "1.1",
@@ -781,7 +841,7 @@ def _body(
   digest: str,
   graphs: dict[str, Graph],
   validation: HolonValidation | None,
-  blocks: list[tuple[_Section, str | None, int]],
+  blocks: list[tuple[_Section, _Rdf | None]],
   fact_nodes: dict[str, URIRef],
 ) -> str:
   where = f"[`{href}`]({href})" if href else f"`{root}`"
@@ -804,10 +864,10 @@ def _body(
   if blocks:
     out += ["| Section | Facts | Shown here |", "|---|---:|---:|"]
     anchors = _anchors(
-      [title, "Overview", *(s.title for s, _, _ in blocks if not s.listed_only)]
+      [title, "Overview", *(s.title for s, _ in blocks if not s.listed_only)]
     )[2:]
     drawn = iter(anchors)
-    for section, _, _ in blocks:
+    for section, _ in blocks:
       if section.listed_only:
         out.append(f"| {_escape(section.title)} | {section.facts:,} | in the holon |")
       else:
@@ -816,7 +876,7 @@ def _body(
           f"{len(section.shown):,} |"
         )
     out.append("")
-    left = sum(1 for section, _, _ in blocks if section.listed_only)
+    left = sum(1 for section, _ in blocks if section.listed_only)
     if left:
       out += [
         (
@@ -834,9 +894,9 @@ def _body(
   # One label per fact across the document, so a fact shown in two sections
   # is the same link in both.
   labels: dict[str, str] = {}
-  for section, turtle, count in blocks:
+  for section, rdf in blocks:
     if not section.listed_only:
-      out += _section_markdown(section, turtle, count, root, fact_nodes, labels)
+      out += _section_markdown(section, rdf, root, fact_nodes, labels)
 
   out += _validation_markdown(validation)
   out += _holon_markdown(root, href, digest, graphs)
@@ -865,8 +925,7 @@ def _anchors(headings: list[str]) -> list[str]:
 
 def _section_markdown(
   section: _Section,
-  turtle: str | None,
-  count: int,
+  rdf: _Rdf | None,
   root: str,
   fact_nodes: dict[str, URIRef],
   labels: dict[str, str],
@@ -950,22 +1009,28 @@ def _section_markdown(
   notes.append(f"Section role: `{section.block.role_uri}`")
   out += [f"- {note}" for note in notes] + [""]
 
-  if turtle is None and any(f.value_kind == "numeric" for f in section.shown):
+  if (rdf is None or not rdf.facts) and any(
+    f.value_kind == "numeric" for f in section.shown
+  ):
     out += ["*These facts are in the holon's `#scene` graph, not repeated here.*", ""]
-  if turtle:
+  if rdf is not None:
+    holds = f" and {_count(rdf.facts, 'fact')} above" if rdf.facts else ""
     out += [
       "<details>",
-      f"<summary>RDF: {_count(len(section.shown), 'fact')} above ({count:,} triples)</summary>",
+      f"<summary>RDF: the information block{holds} ({rdf.triples:,} triples)</summary>",
       "",
-      f"<!-- databook:id: {section.slug}-facts -->",
-      f"<!-- databook:label: {section.title}: the facts in the table above -->",
-      f"<!-- databook:graph: {root}#scene -->",
+      f"<!-- databook:id: {section.slug}-block -->",
+      f"<!-- databook:label: {section.title}: the information block"
+      f"{' and the facts in the table above' if rdf.facts else ''} -->",
+      # Not ``databook:graph``, which is where a tool loads the block.
+      f"<!-- xbrl:source-graph: {root}#scene -->",
       "<!-- mode=reference -->",
       "```turtle",
-      turtle,
+      rdf.turtle,
       "```",
       "",
-      "The element, period and unit each fact points at are described in the holon.",
+      "The structure the block names, which says how it is arranged and adds "
+      "up, is in the holon, as are the element, period and unit of each fact.",
       "",
       "</details>",
       "",
