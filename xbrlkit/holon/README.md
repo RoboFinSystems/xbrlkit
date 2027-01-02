@@ -386,7 +386,8 @@ commands do it, and a query written for one runs unchanged on the other.
 xbrlkit query --in report.holon.jsonld --sparql-file assets.rq            # in memory
 xbrlkit query --in a.holon.jsonld --in b.holon.jsonld --sparql '…'        # several, read together
 
-xbrlkit store add reports.oxigraph *.holon.jsonld                         # on disk (the rdf extra)
+xbrlkit store build reports.oxigraph *.holon.jsonld                       # on disk (the rdf extra)
+xbrlkit store add reports.oxigraph another.holon.jsonld                   # one more, or a newer one
 xbrlkit store list reports.oxigraph
 xbrlkit query --store reports.oxigraph --sparql-file assets.rq
 xbrlkit store remove reports.oxigraph https://robosystems.ai/report/0000320193-24-000123
@@ -399,6 +400,11 @@ xbrlkit store optimize reports.oxigraph                                   # once
 | Suits | one report or a handful; a join across dozens gets slow | hundreds to thousands |
 | Needs | nothing more | `pip install "xbrlkit[rdf]"` |
 | From Python | `xbrlkit.query.load_holons`, `run_sparql`, `format_result` | `xbrlkit.store.HolonStore`: `add_file`, `remove`, `reports`, `query`, `count` |
+
+`store build` also writes the same holons as a property graph, when the store
+is named `.lbdb`: one LadybugDB database, queried in Cypher with
+`xbrlkit query --store … --cypher`. That graph, and how it differs, is in
+[`serialize/`](../serialize/README.md#stacking-filings).
 
 ### What a query reads
 

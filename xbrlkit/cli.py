@@ -11,7 +11,9 @@
     xbrlkit databook output/<accno>.holon.jsonld             # -> output/<accno>.databook.md
     xbrlkit workbook output/<accno>.holon.jsonld             # -> output/<accno>.xlsx
     xbrlkit query --in output/<accno>.holon.jsonld --sparql … # -> rows, from any read-only SPARQL
-    xbrlkit store add reports.oxigraph output/*.holon.jsonld # -> many reports in one RDF store
+    xbrlkit store build reports.oxigraph output/*.holon.jsonld  # -> many reports in one RDF store
+    xbrlkit store build reports.lbdb output/*.holon.jsonld      # -> the same, as a property graph
+    xbrlkit query --store reports.lbdb --cypher …               # -> rows, from read-only Cypher
 
 Wires the three layers: ``edgar`` (fetch) -> ``parse`` (Arelle -> XbrlModel) ->
 ``serialize`` (XbrlModel -> a ClawDog document, a holon, a Tavi compiled
@@ -278,10 +280,12 @@ def _cmd_build(args: argparse.Namespace) -> int:
 def _cmd_query(args: argparse.Namespace) -> int:
   from .query import fact_grid, load_holon
 
+  if args.cypher is not None or args.cypher_file is not None:
+    return _cmd_query_cypher(args)
   if args.store is not None:
     return _cmd_query_store(args)
   if not args.infile:
-    print("error: give --in <holon.jsonld> or --store <directory>", file=sys.stderr)
+    print("error: give --in <holon.jsonld> or --store <store>", file=sys.stderr)
     return 2
   if args.sparql is not None or args.sparql_file is not None:
     return _cmd_query_sparql(args)
@@ -365,8 +369,12 @@ def _cmd_query_store(args: argparse.Namespace) -> int:
     )
     return 2
   try:
-    from .store import format_result
+    from .store import format_result, store_kind
 
+    if Path(args.store).exists() and store_kind(args.store) != "rdf":
+      raise ValueError(
+        f"{args.store} is a property graph: query it with --cypher or --cypher-file"
+      )
     query = args.sparql
     if query is None:
       query = Path(args.sparql_file).read_text(encoding="utf-8")
@@ -386,6 +394,82 @@ def _cmd_query_store(args: argparse.Namespace) -> int:
   return 0
 
 
+def _cmd_query_cypher(args: argparse.Namespace) -> int:
+  """Read-only Cypher over a property graph ``store build`` wrote. Exit 1 for a
+  query the engine rejects or that runs out of time, 2 for a refused one, a bad
+  argument or a store that cannot be read."""
+  from .cypher import CypherError, check_query, graph_kind, run_cypher
+  from .query import format_rows
+
+  if (args.cypher is None) == (args.cypher_file is None):
+    print("error: give --cypher or --cypher-file (one of them)", file=sys.stderr)
+    return 2
+  if args.sparql is not None or args.sparql_file is not None:
+    print("error: one query language at a time: --cypher or --sparql", file=sys.stderr)
+    return 2
+  if args.infile or args.store is None:
+    print(
+      "error: --cypher reads a property graph: build one with `xbrlkit store "
+      "build <name>.lbdb <holon>…` and pass it as --store",
+      file=sys.stderr,
+    )
+    return 2
+  if args.element or args.period or args.period_type:
+    print(
+      "error: --element, --period and --period-type belong to the consolidated-"
+      "fact query; write the filter into the Cypher",
+      file=sys.stderr,
+    )
+    return 2
+  if args.max_rows < 1:
+    print("error: --max-rows is at least 1", file=sys.stderr)
+    return 2
+  try:
+    from .store import store_kind
+
+    if store_kind(args.store) == "rdf":
+      raise ValueError(
+        f"{args.store} is an RDF store: query it with --sparql or --sparql-file"
+      )
+    query = args.cypher
+    if query is None:
+      query = Path(args.cypher_file).read_text(encoding="utf-8")
+    check_query(query, graph_kind(Path(args.store)))
+  except (OSError, ValueError) as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+  try:
+    answer = run_cypher(Path(args.store), query, max_rows=args.max_rows)
+  except ImportError:
+    print('error: Cypher needs LadybugDB: pip install "xbrlkit[lpg]"', file=sys.stderr)
+    return 2
+  except CypherError as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 1
+  if args.format == "json":
+    sys.stdout.write(json.dumps(answer, indent=2, default=str) + "\n")
+    return 0
+  columns = answer["columns"]
+  rows = [[_cell(row.get(c)) for c in columns] for row in answer["rows"]]
+  sys.stdout.write(format_rows(columns, rows, args.format))
+  if answer["row_count"] > len(rows):
+    print(
+      f"({len(rows)} of {answer['row_count']} rows; raise --max-rows or add a LIMIT)",
+      file=sys.stderr,
+    )
+  return 0
+
+
+def _cell(value: object) -> str:
+  """One Cypher value as table or CSV text. The runner hands back numbers,
+  strings, booleans and nulls, and anything else already as text."""
+  if value is None:
+    return ""
+  if isinstance(value, bool):
+    return "true" if value else "false"
+  return str(value)
+
+
 def _open_store(path: str) -> Any:
   """An existing RDF store, for reading. Opening one never creates it."""
   from .store import HolonStore
@@ -395,28 +479,72 @@ def _open_store(path: str) -> Any:
   return HolonStore(path, read_only=True)
 
 
+_REPORTS_IN_A_GRAPH = (
+  "MATCH (r:Report) RETURN r.uri AS report, r.form AS form, "
+  "r.report_date AS period_end ORDER BY report"
+)
+
+
 def _cmd_store(args: argparse.Namespace) -> int:
-  """``store add | list | remove | optimize``. Exit 1 for a report that is not in the
-  store, 2 for a file or a store that cannot be read. ``add`` loads every
-  file it can and exits 2 if any could not be added."""
-  from .store import HolonStore
+  """``store build | add | list | remove | optimize``. Exit 1 for a report that
+  is not in the store, 2 for a file or a store that cannot be read. ``add``
+  loads every file it can and exits 2 if any could not be added."""
+  from .store import HolonStore, build_store, store_kind
 
   try:
-    if args.store_command == "list":
-      reports = _open_store(args.store).reports()
-      for report in reports:
-        print(f"{report.iri}  {' '.join(report.graphs)}")
-      print(f"({len(reports)} reports)", file=sys.stderr)
+    if args.store_command == "build":
+      built = build_store(args.store, args.holon)
+      counts = built.counts
+      if built.kind == "rdf":
+        detail = f"{counts['quads']:,} quads"
+      else:
+        detail = (
+          f"{counts.get('Fact', 0):,} facts, {counts.get('Element', 0):,} elements"
+        )
+      print(f"built     {built.path}  {built.reports} reports, {detail}")
       return 0
 
+    if args.store_command == "list":
+      if store_kind(args.store) == "rdf":
+        reports = _open_store(args.store).reports()
+        for report in reports:
+          print(f"{report.iri}  {' '.join(report.graphs)}")
+        print(f"({len(reports)} reports)", file=sys.stderr)
+        return 0
+      from .cypher import run_cypher
+
+      answer = run_cypher(Path(args.store), _REPORTS_IN_A_GRAPH, max_rows=1_000_000)
+      for row in answer["rows"]:
+        print(
+          f"{row['report']}  {row['form'] or ''}  {row['period_end'] or ''}".rstrip()
+        )
+      print(f"({answer['row_count']} reports)", file=sys.stderr)
+      return 0
+
+    # The rest change a store one report at a time, which an RDF store can do
+    # and a stacked property graph cannot: it shares its nodes between reports.
+    target = Path(args.store)
+    # An empty folder is somewhere to put a store, not one: `add` may fill it.
+    existing = target.exists() and not (target.is_dir() and not any(target.iterdir()))
+    kind = store_kind(args.store) if existing else _kind_for_add(args.store)
+    if kind != "rdf":
+      raise ValueError(
+        f"{args.store} is a property graph, which is built whole: run `xbrlkit "
+        "store build` again with every holon it should hold"
+      )
+
     if args.store_command == "optimize":
-      if not Path(args.store).is_dir():
+      if not existing:
         raise FileNotFoundError(f"no RDF store at {args.store}")
-      HolonStore(args.store).optimize()
+      store = HolonStore(args.store)
+      try:
+        store.optimize()
+      finally:
+        store.close()
       return 0
 
     if args.store_command == "remove":
-      if not Path(args.store).is_dir():
+      if not existing:
         raise FileNotFoundError(f"no RDF store at {args.store}")
       store = HolonStore(args.store)
       missing = 0
@@ -427,6 +555,7 @@ def _cmd_store(args: argparse.Namespace) -> int:
           print(f"error: no report {iri} in the store", file=sys.stderr)
           missing += 1
       store.flush()
+      store.close()
       return 1 if missing else 0
 
     store = HolonStore(args.store)
@@ -450,10 +579,19 @@ def _cmd_store(args: argparse.Namespace) -> int:
           )
     finally:
       store.flush()
+      store.close()
     return 2 if failed else 0
   except (OSError, ValueError, ImportError) as exc:
     print(f"error: {exc}", file=sys.stderr)
     return 2
+
+
+def _kind_for_add(path: str) -> str:
+  """A store that does not exist yet is RDF unless its name says otherwise, so
+  ``store add`` to any new directory still works."""
+  from .store import STORE_SUFFIXES
+
+  return STORE_SUFFIXES.get(Path(path).suffix.lower(), "rdf")
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
@@ -860,7 +998,9 @@ def build_parser() -> argparse.ArgumentParser:
       "GRAPH clause reads them all, and the query declares its own prefixes. "
       "Updates, SERVICE and FROM are refused. Exits 1 for a query that is not "
       "valid and 2 for a refused one. With --store the same query runs over an "
-      "RDF store built by `xbrlkit store add`, for more reports than memory suits."
+      "RDF store built by `xbrlkit store`, for more reports than memory suits; "
+      "and over a property graph store, --cypher runs read-only Cypher, stopped "
+      "after 60 seconds."
     ),
   )
   q.add_argument(
@@ -871,7 +1011,20 @@ def build_parser() -> argparse.ArgumentParser:
   )
   q.add_argument(
     "--store",
-    help='An RDF store directory to query with --sparql, in place of --in. Needs the rdf extra: pip install "xbrlkit[rdf]".',
+    help="A store `xbrlkit store` wrote, in place of --in: an RDF store (.oxigraph) takes --sparql, a property graph (.lbdb, .icebug) takes --cypher.",
+  )
+  q.add_argument(
+    "--cypher", help="A read-only Cypher query to run over a property graph --store."
+  )
+  q.add_argument(
+    "--cypher-file", dest="cypher_file", help="A file holding the Cypher query."
+  )
+  q.add_argument(
+    "--max-rows",
+    dest="max_rows",
+    type=int,
+    default=200,
+    help="The most rows a --cypher query prints (default 200); the count of all of them is still reported.",
   )
   q.add_argument("--sparql", help="A read-only SPARQL query to run.")
   q.add_argument(
@@ -881,7 +1034,7 @@ def build_parser() -> argparse.ArgumentParser:
     "--format",
     choices=["table", "csv", "json"],
     default="table",
-    help="How --sparql rows print (default table). CONSTRUCT and DESCRIBE print Turtle.",
+    help="How --sparql and --cypher rows print (default table). CONSTRUCT and DESCRIBE print Turtle.",
   )
   q.add_argument(
     "--element", action="append", help="Element qname filter, e.g. us-gaap:Assets."
@@ -899,28 +1052,36 @@ def build_parser() -> argparse.ArgumentParser:
 
   st = sub.add_parser(
     "store",
-    help="An RDF store of many holons on disk: add | list | remove | optimize.",
+    help="Many reports in one graph on disk: build | add | list | remove | optimize.",
     description=(
-      "Keep many holons in one RDF store on disk (Oxigraph, embedded, no "
-      "server) and query them together with `xbrlkit query --store`. A report "
-      "is its named graphs: adding one that is already there replaces it, and "
-      "removing one leaves the others as they were. Needs the rdf extra: "
-      'pip install "xbrlkit[rdf]".'
+      "Keep many holons in one graph on disk and query them together with "
+      "`xbrlkit query --store`. The name picks the kind. An RDF store "
+      "(.oxigraph: Oxigraph, embedded, no server; the rdf extra) is queried in "
+      "SPARQL and changes a report at a time: adding one that is already there "
+      "replaces it, and removing one leaves the others as they were. A "
+      "property graph (.lbdb, or an .icebug tree; the lpg extra) is queried in "
+      "Cypher and is built whole, since its reports share their nodes."
     ),
   )
   st_sub = st.add_subparsers(dest="store_command", required=True)
+  sb = st_sub.add_parser(
+    "build",
+    help="Build a store from holons, replacing what is there: .oxigraph, .lbdb or .icebug.",
+  )
+  sb.add_argument("store", help="The store to write; its suffix picks the kind.")
+  sb.add_argument("holon", nargs="+", help="One or more holon.jsonld files.")
   sa = st_sub.add_parser(
-    "add", help="Add holons to the store, replacing a report already in it."
+    "add", help="Add holons to an RDF store, replacing a report already in it."
   )
   sa.add_argument("store", help="The store's directory (created when missing).")
   sa.add_argument("holon", nargs="+", help="One or more holon.jsonld files.")
-  sl = st_sub.add_parser("list", help="The reports in the store, by IRI.")
+  sl = st_sub.add_parser("list", help="The reports in a store of either kind.")
   sl.add_argument("store", help="The store's directory.")
-  sr = st_sub.add_parser("remove", help="Remove reports from the store.")
+  sr = st_sub.add_parser("remove", help="Remove reports from an RDF store.")
   sr.add_argument("store", help="The store's directory.")
   sr.add_argument("report", nargs="+", help="A report IRI, as `store list` prints it.")
   so = st_sub.add_parser(
-    "optimize", help="Compact the store on disk, once many reports are added."
+    "optimize", help="Compact an RDF store on disk, once many reports are added."
   )
   so.add_argument("store", help="The store's directory.")
   st.set_defaults(func=_cmd_store)
