@@ -10,6 +10,7 @@
     xbrlkit validate output/<accno>.holon.jsonld             # -> a verdict per named graph
     xbrlkit databook output/<accno>.holon.jsonld             # -> output/<accno>.databook.md
     xbrlkit workbook output/<accno>.holon.jsonld             # -> output/<accno>.xlsx
+    xbrlkit query --in output/<accno>.holon.jsonld --sparql … # -> rows, from any read-only SPARQL
 
 Wires the three layers: ``edgar`` (fetch) -> ``parse`` (Arelle -> XbrlModel) ->
 ``serialize`` (XbrlModel -> a ClawDog document, a holon, a Tavi compiled
@@ -276,7 +277,19 @@ def _cmd_build(args: argparse.Namespace) -> int:
 def _cmd_query(args: argparse.Namespace) -> int:
   from .query import fact_grid, load_holon
 
-  graph = load_holon(args.infile)
+  if args.sparql is not None or args.sparql_file is not None:
+    return _cmd_query_sparql(args)
+  if len(args.infile) != 1:
+    print(
+      "error: the consolidated-fact query reads one holon; several --in need "
+      "--sparql or --sparql-file",
+      file=sys.stderr,
+    )
+    return 2
+  if args.format != "table":
+    print("error: --format applies to --sparql and --sparql-file", file=sys.stderr)
+    return 2
+  graph = load_holon(args.infile[0])
   rows = fact_grid(
     graph,
     elements=args.element or None,
@@ -286,6 +299,41 @@ def _cmd_query(args: argparse.Namespace) -> int:
   for r in rows:
     print(f"{r.end_date or '':<12} {r.qname:<55} {r.value:>20,.4f}  {r.measure or ''}")
   print(f"({len(rows)} consolidated facts)", file=sys.stderr)
+  return 0
+
+
+def _cmd_query_sparql(args: argparse.Namespace) -> int:
+  """Any read-only SPARQL over one holon or several. Exit 1 for a query that is
+  not valid, 2 for a refused one, a bad argument or a file that cannot be read."""
+  from .query import SparqlError, SparqlRefused, format_result, load_holons, run_sparql
+
+  if args.sparql is not None and args.sparql_file is not None:
+    print("error: give --sparql or --sparql-file, not both", file=sys.stderr)
+    return 2
+  if args.element or args.period or args.period_type:
+    print(
+      "error: --element, --period and --period-type belong to the consolidated-"
+      "fact query; write the filter into the SPARQL",
+      file=sys.stderr,
+    )
+    return 2
+  try:
+    query = args.sparql
+    if query is None:
+      query = Path(args.sparql_file).read_text(encoding="utf-8")
+    dataset = load_holons(args.infile)
+  except (OSError, ValueError) as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+  try:
+    text = format_result(run_sparql(dataset, query), args.format)
+  except SparqlRefused as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+  except SparqlError as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 1
+  sys.stdout.write(text)
   return 0
 
 
@@ -683,9 +731,35 @@ def build_parser() -> argparse.ArgumentParser:
   f.set_defaults(func=_cmd_fetch)
 
   q = sub.add_parser(
-    "query", help="Query consolidated facts in a holon.jsonld (in-memory SPARQL)."
+    "query",
+    help="Query a holon.jsonld in memory: its consolidated facts, or any read-only SPARQL.",
+    description=(
+      "Query a holon in memory, with no server. With --element / --period it "
+      "lists consolidated facts. With --sparql or --sparql-file it runs any "
+      "read-only SPARQL query, over one holon or several: each keeps its own "
+      "named graphs (<report>#scene, #projection, #boundary), a query with no "
+      "GRAPH clause reads them all, and the query declares its own prefixes. "
+      "Updates, SERVICE and FROM are refused. Exits 1 for a query that is not "
+      "valid and 2 for a refused one."
+    ),
   )
-  q.add_argument("--in", dest="infile", required=True, help="Path to a holon.jsonld.")
+  q.add_argument(
+    "--in",
+    dest="infile",
+    required=True,
+    action="append",
+    help="Path to a holon.jsonld (repeat it to query several with --sparql).",
+  )
+  q.add_argument("--sparql", help="A read-only SPARQL query to run.")
+  q.add_argument(
+    "--sparql-file", dest="sparql_file", help="A file holding the SPARQL query."
+  )
+  q.add_argument(
+    "--format",
+    choices=["table", "csv", "json"],
+    default="table",
+    help="How --sparql rows print (default table). CONSTRUCT and DESCRIBE print Turtle.",
+  )
   q.add_argument(
     "--element", action="append", help="Element qname filter, e.g. us-gaap:Assets."
   )
