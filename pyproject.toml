@@ -54,6 +54,11 @@ lpg = [
 icebug = [
     "pyarrow>=17",
 ]
+# An RDF store on disk holding many holons, queried in SPARQL. A holon is RDF
+# without it; this adds the store (Oxigraph, embedded, no server).
+rdf = [
+    "pyoxigraph>=0.5",
+]
 # A holon as an Excel workbook (`xbrlkit workbook`).
 xlsx = [
     "openpyxl>=3.1",
@@ -79,6 +84,7 @@ dev = [
     "ladybug>=0.18",
     "mcp>=2.1",
     "openpyxl>=3.1",
+    "pyoxigraph>=0.5",
 ]
 
 [project.scripts]

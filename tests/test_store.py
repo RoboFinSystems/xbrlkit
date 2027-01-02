@@ -1,0 +1,256 @@
+"""The RDF store: many holons in one Oxigraph store, a report at a time.
+
+A report is its named graphs, so adding one twice replaces it, removing one
+leaves the others as they were, and a query with no ``GRAPH`` clause reads
+them all.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("pyoxigraph")
+
+from tests.test_query import _model, _other_model  # noqa: E402
+from xbrlkit.cli import main  # noqa: E402
+from xbrlkit.deserialize.holon import HolonError  # noqa: E402
+from xbrlkit.query import SparqlError, SparqlRefused  # noqa: E402
+from xbrlkit.serialize import to_holon  # noqa: E402
+from xbrlkit.store import HolonStore, add_files, format_result  # noqa: E402
+
+_RS = "PREFIX rs: <https://robosystems.ai/vocab/>\n"
+_FACTS = _RS + "SELECT ?v WHERE { ?f a rs:Fact ; rs:numericValue ?v } ORDER BY ?v"
+_COUNT = "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }"
+_ACME = "https://robosystems.ai/report/0000000000-24-000003"
+_BOLT = "https://robosystems.ai/report/0000000000-24-000099"
+
+
+def _values(result) -> list[float]:
+  return [float(row[0].value) for row in result]
+
+
+def _with_lineage(holon: str) -> str:
+  """The holon with a ``#lineage`` graph beside its own, as a lineage holon has."""
+  doc = json.loads(holon)
+  root = doc["@graph"][0]["@id"].rpartition("#")[0]
+  lineage = {
+    "@id": f"{root}#lineage",
+    "@graph": [{"@id": "urn:entry:1", "urn:amount": 5}],
+  }
+  return json.dumps({**doc, "@graph": [*doc["@graph"], lineage]})
+
+
+def test_two_reports_are_held_apart_and_queried_together() -> None:
+  store = HolonStore()
+  acme = store.add(to_holon(_model()))
+  bolt = store.add(to_holon(_other_model()))
+
+  assert (acme.iri, bolt.iri) == (_ACME, _BOLT)
+  assert acme.graphs == ("scene", "projection") and not acme.replaced
+  assert len(store) == acme.quads + bolt.quads
+  assert [report.iri for report in store.reports()] == [_ACME, _BOLT]
+  # No GRAPH clause: every report, the segment breakdowns included.
+  assert _values(store.query(_FACTS)) == [600.0, 600.0, 900.0, 900.0, 1000.0, 1000.0]
+  # GRAPH narrows to one report.
+  one = _RS + f"SELECT ?v WHERE {{ GRAPH <{_BOLT}#scene> {{ ?f rs:numericValue ?v }} }}"
+  assert sorted(_values(store.query(one))) == [600.0, 900.0, 1000.0]
+
+
+def test_a_triple_counts_once_per_graph_unless_the_query_names_the_graph() -> None:
+  store = HolonStore()
+  store.add(to_holon(_model()))
+  store.add(to_holon(_other_model()))
+  named = _RS + 'SELECT ?e WHERE { ?e rs:internalId "us-gaap:Revenues" }'
+  # Both reports describe the element, each in its scene and its projection.
+  assert len(list(store.query(named))) == 4
+  # A join through it repeats every fact once per graph that describes it...
+  join = 'SELECT ?f WHERE { ?e rs:internalId "us-gaap:Revenues" . ?f rs:element ?e }'
+  assert len(list(store.query(_RS + join))) == 6 * 4
+  # ...and is exact inside the graph the facts are in.
+  scoped = join.replace("WHERE { ", "WHERE { GRAPH ?g { ") + " }"
+  assert len(list(store.query(_RS + scoped))) == 6
+
+
+def test_adding_a_report_again_replaces_it() -> None:
+  store = HolonStore()
+  first = store.add(to_holon(_model()))
+  store.add(to_holon(_other_model()))
+  before = len(store)
+
+  again = store.add(to_holon(_model()))
+  assert again.replaced and again.quads == first.quads
+  assert len(store) == before
+  assert len(store.reports()) == 2
+
+
+def test_a_holon_and_its_lineage_holon_are_one_report() -> None:
+  store = HolonStore()
+  plain = to_holon(_model())
+  with_lineage = store.add(_with_lineage(plain))
+  assert with_lineage.graphs == ("scene", "projection", "lineage")
+
+  # The plain holon of the same report replaces all of it, the lineage too.
+  replaced = store.add(plain)
+  assert replaced.replaced and len(store) == replaced.quads
+  assert store.reports()[0].graphs == ("scene", "projection")
+
+
+def test_removing_a_report_leaves_the_others_as_they_were() -> None:
+  alone = HolonStore()
+  alone.add(to_holon(_other_model()))
+
+  store = HolonStore()
+  add = [store.add(to_holon(_model())), store.add(to_holon(_other_model()))]
+  assert store.remove(_ACME) is True
+  assert len(store) == add[1].quads == len(alone)
+  assert [report.iri for report in store.reports()] == [_BOLT]
+  assert store.remove(_ACME) is False
+  # Listing and then writing does not stall an in-memory store.
+  for report in store.reports():
+    assert store.remove(report.iri)
+  assert len(store) == 0 and store.reports() == []
+
+
+def test_a_store_on_disk_is_there_when_reopened(tmp_path) -> None:
+  holon = tmp_path / "acme.holon.jsonld"
+  holon.write_text(to_holon(_model()), encoding="utf-8")
+  path = tmp_path / "reports.oxigraph"
+
+  store = HolonStore(path)
+  (added,) = add_files(store, [holon])
+  store.flush()
+  del store
+
+  reopened = HolonStore(path)
+  assert len(reopened) == added.quads
+  assert _values(reopened.query(_FACTS)) == [600.0, 900.0, 1000.0]
+  with pytest.raises(ValueError, match="path"):
+    HolonStore(read_only=True)
+
+
+def test_what_is_not_one_holon_is_refused() -> None:
+  store = HolonStore()
+  with pytest.raises(HolonError, match="not JSON"):
+    store.add("not json at all")
+  with pytest.raises(HolonError, match="no named graph of a holon"):
+    store.add(json.dumps({"@id": "urn:a", "urn:p": "x"}))
+
+  acme, bolt = json.loads(to_holon(_model())), json.loads(to_holon(_other_model()))
+  two = {**acme, "@graph": [*acme["@graph"], *bolt["@graph"]]}
+  with pytest.raises(HolonError, match="one report"):
+    store.add(json.dumps(two))
+  named = {**acme, "@context": "https://context.invalid/terms"}
+  with pytest.raises(HolonError, match="context"):
+    store.add(json.dumps(named))
+  assert len(store) == 0
+
+  # Quads outside the report's own graphs are left out, and counted.
+  stray = {"@id": "urn:elsewhere", "@graph": [{"@id": "urn:a", "urn:p": "x"}]}
+  added = store.add(json.dumps({**acme, "@graph": [*acme["@graph"], stray]}))
+  assert added.skipped == 1 and len(store) == added.quads
+
+
+@pytest.mark.parametrize(
+  "query",
+  [
+    "DELETE WHERE { ?s ?p ?o }",
+    "LOAD <https://example.org/data.ttl>",
+    "SELECT * WHERE { SERVICE <https://example.org/sparql> { ?s ?p ?o } }",
+    "SELECT * FROM <https://example.org/graph> WHERE { ?s ?p ?o }",
+  ],
+)
+def test_the_store_refuses_what_writes_or_reaches_out(query: str) -> None:
+  store = HolonStore()
+  added = store.add(to_holon(_model()))
+  with pytest.raises(SparqlRefused):
+    store.query(query)
+  assert len(store) == added.quads
+
+
+def test_a_query_that_is_not_valid_says_so() -> None:
+  store = HolonStore()
+  with pytest.raises(SparqlError, match="Not a valid SPARQL query") as bad:
+    store.query("SELEKT nothing")
+  assert not isinstance(bad.value, SparqlRefused)
+
+
+def test_format_result_table_csv_json_ask_and_turtle() -> None:
+  store = HolonStore()
+  store.add(to_holon(_model()))
+  query = _RS + (
+    "SELECT ?v ?missing WHERE { ?f a rs:Fact ; rs:numericValue ?v } ORDER BY ?v LIMIT 2"
+  )
+  assert format_result(store.query(query)) == "v    missing\n---  -------\n600\n900\n"
+  assert format_result(store.query(query), "csv") == "v,missing\n600,\n900,\n"
+  body = json.loads(format_result(store.query(query), "json"))
+  assert body["head"]["vars"] == ["v", "missing"]
+  assert [row["v"]["value"] for row in body["results"]["bindings"]] == ["600", "900"]
+
+  assert format_result(store.query("ASK { ?s ?p ?o }")) == "true\n"
+  assert format_result(store.query("ASK { <urn:no> ?p ?o }")) == "false\n"
+  turtle = format_result(
+    store.query(_RS + "CONSTRUCT { ?f a rs:Fact } WHERE { ?f a rs:Fact }"), "csv"
+  )
+  assert "vocab/Fact" in turtle
+  with pytest.raises(ValueError, match="unknown format"):
+    format_result(store.query(query), "xml")
+
+
+def test_store_commands_add_list_query_and_remove(tmp_path, capsys) -> None:
+  acme = tmp_path / "acme.holon.jsonld"
+  bolt = tmp_path / "bolt.holon.jsonld"
+  acme.write_text(to_holon(_model()), encoding="utf-8")
+  bolt.write_text(to_holon(_other_model()), encoding="utf-8")
+  store = str(tmp_path / "reports.oxigraph")
+
+  assert main(["store", "add", store, str(acme), str(bolt)]) == 0
+  out = capsys.readouterr().out
+  assert f"added     {_ACME}" in out and f"added     {_BOLT}" in out
+  assert main(["store", "add", store, str(acme)]) == 0
+  assert f"replaced  {_ACME}" in capsys.readouterr().out
+
+  assert main(["store", "list", store]) == 0
+  listed = capsys.readouterr()
+  assert _ACME in listed.out and _BOLT in listed.out and "2 reports" in listed.err
+
+  assert main(["query", "--store", store, "--sparql", _COUNT, "--format", "csv"]) == 0
+  total = int(capsys.readouterr().out.splitlines()[1])
+  assert main(["store", "remove", store, _ACME]) == 0
+  assert "removed" in capsys.readouterr().out
+  assert main(["store", "optimize", store]) == 0
+  assert main(["query", "--store", store, "--sparql", _COUNT, "--format", "csv"]) == 0
+  assert 0 < int(capsys.readouterr().out.splitlines()[1]) < total
+
+
+def test_store_command_exit_codes(tmp_path, capsys) -> None:
+  acme = tmp_path / "acme.holon.jsonld"
+  acme.write_text(to_holon(_model()), encoding="utf-8")
+  store = str(tmp_path / "reports.oxigraph")
+  assert main(["store", "add", store, str(acme)]) == 0
+  capsys.readouterr()
+
+  # A report that is not there, a file that is not a holon, a store that is not there.
+  assert main(["store", "remove", store, _BOLT]) == 1
+  assert "no report" in capsys.readouterr().err
+  broken = tmp_path / "broken.holon.jsonld"
+  broken.write_text("not json at all", encoding="utf-8")
+  assert main(["store", "add", store, str(broken)]) == 2
+  assert "not JSON" in capsys.readouterr().err
+  assert main(["store", "add", store, str(tmp_path / "absent.holon.jsonld")]) == 2
+  assert main(["store", "list", str(tmp_path / "absent.oxigraph")]) == 2
+  capsys.readouterr()
+
+  ask = "ASK { ?s ?p ?o }"
+  assert main(["query", "--store", store, "--sparql", "SELEKT nothing"]) == 1
+  assert main(["query", "--store", store, "--sparql", "DELETE WHERE { ?s ?p ?o }"]) == 2
+  assert main(["query", "--store", store, "--in", str(acme), "--sparql", ask]) == 2
+  assert main(["query", "--store", store, "--element", "us-gaap:Revenues"]) == 2
+  assert (
+    main(["query", "--store", str(tmp_path / "absent.oxigraph"), "--sparql", ask]) == 2
+  )
+  assert main(["query", "--sparql", ask]) == 2
+  capsys.readouterr()
+  assert main(["query", "--store", store, "--sparql", ask]) == 0
+  assert capsys.readouterr().out == "true\n"

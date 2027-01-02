@@ -11,6 +11,7 @@
     xbrlkit databook output/<accno>.holon.jsonld             # -> output/<accno>.databook.md
     xbrlkit workbook output/<accno>.holon.jsonld             # -> output/<accno>.xlsx
     xbrlkit query --in output/<accno>.holon.jsonld --sparql … # -> rows, from any read-only SPARQL
+    xbrlkit store add reports.oxigraph output/*.holon.jsonld # -> many reports in one RDF store
 
 Wires the three layers: ``edgar`` (fetch) -> ``parse`` (Arelle -> XbrlModel) ->
 ``serialize`` (XbrlModel -> a ClawDog document, a holon, a Tavi compiled
@@ -277,6 +278,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
 def _cmd_query(args: argparse.Namespace) -> int:
   from .query import fact_grid, load_holon
 
+  if args.store is not None:
+    return _cmd_query_store(args)
+  if not args.infile:
+    print("error: give --in <holon.jsonld> or --store <directory>", file=sys.stderr)
+    return 2
   if args.sparql is not None or args.sparql_file is not None:
     return _cmd_query_sparql(args)
   if len(args.infile) != 1:
@@ -335,6 +341,110 @@ def _cmd_query_sparql(args: argparse.Namespace) -> int:
     return 1
   sys.stdout.write(text)
   return 0
+
+
+def _cmd_query_store(args: argparse.Namespace) -> int:
+  """Any read-only SPARQL over an RDF store. The exit codes are the ones
+  ``--in`` has: 1 for a query that is not valid, 2 for everything refused."""
+  from .query import SparqlError, SparqlRefused
+
+  if args.infile:
+    print("error: give --in or --store, not both", file=sys.stderr)
+    return 2
+  if (args.sparql is None) == (args.sparql_file is None):
+    print(
+      "error: a store is queried with --sparql or --sparql-file (one of them)",
+      file=sys.stderr,
+    )
+    return 2
+  if args.element or args.period or args.period_type:
+    print(
+      "error: --element, --period and --period-type belong to the consolidated-"
+      "fact query; write the filter into the SPARQL",
+      file=sys.stderr,
+    )
+    return 2
+  try:
+    from .store import format_result
+
+    query = args.sparql
+    if query is None:
+      query = Path(args.sparql_file).read_text(encoding="utf-8")
+    store = _open_store(args.store)
+  except (OSError, ValueError, ImportError) as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+  try:
+    text = format_result(store.query(query), args.format)
+  except SparqlRefused as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+  except SparqlError as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 1
+  sys.stdout.write(text)
+  return 0
+
+
+def _open_store(path: str) -> Any:
+  """An existing RDF store, for reading. Opening one never creates it."""
+  from .store import HolonStore
+
+  if not Path(path).is_dir():
+    raise FileNotFoundError(f"no RDF store at {path}")
+  return HolonStore(path, read_only=True)
+
+
+def _cmd_store(args: argparse.Namespace) -> int:
+  """``store add | list | remove | optimize``. Exit 1 for a report that is not in the
+  store, 2 for a file or a store that cannot be read."""
+  from .store import HolonStore
+
+  try:
+    if args.store_command == "list":
+      reports = _open_store(args.store).reports()
+      for report in reports:
+        print(f"{report.iri}  {' '.join(report.graphs)}")
+      print(f"({len(reports)} reports)", file=sys.stderr)
+      return 0
+
+    if args.store_command == "optimize":
+      if not Path(args.store).is_dir():
+        raise FileNotFoundError(f"no RDF store at {args.store}")
+      HolonStore(args.store).optimize()
+      return 0
+
+    if args.store_command == "remove":
+      if not Path(args.store).is_dir():
+        raise FileNotFoundError(f"no RDF store at {args.store}")
+      store = HolonStore(args.store)
+      missing = 0
+      for iri in args.report:
+        if store.remove(iri):
+          print(f"removed   {iri}")
+        else:
+          print(f"error: no report {iri} in the store", file=sys.stderr)
+          missing += 1
+      store.flush()
+      return 1 if missing else 0
+
+    store = HolonStore(args.store)
+    try:
+      for path in args.holon:
+        added = store.add_file(path)
+        verb = "replaced" if added.replaced else "added"
+        print(f"{verb:<9} {added.iri}  {added.quads:,} quads")
+        if added.skipped:
+          print(
+            f"  {path}: {added.skipped:,} quads outside the report's graphs left out",
+            file=sys.stderr,
+          )
+    finally:
+      store.flush()
+    return 0
+  except (OSError, ValueError, ImportError) as exc:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
@@ -740,15 +850,19 @@ def build_parser() -> argparse.ArgumentParser:
       "named graphs (<report>#scene, #projection, #boundary), a query with no "
       "GRAPH clause reads them all, and the query declares its own prefixes. "
       "Updates, SERVICE and FROM are refused. Exits 1 for a query that is not "
-      "valid and 2 for a refused one."
+      "valid and 2 for a refused one. With --store the same query runs over an "
+      "RDF store built by `xbrlkit store add`, for more reports than memory suits."
     ),
   )
   q.add_argument(
     "--in",
     dest="infile",
-    required=True,
     action="append",
     help="Path to a holon.jsonld (repeat it to query several with --sparql).",
+  )
+  q.add_argument(
+    "--store",
+    help='An RDF store directory to query with --sparql, in place of --in. Needs the rdf extra: pip install "xbrlkit[rdf]".',
   )
   q.add_argument("--sparql", help="A read-only SPARQL query to run.")
   q.add_argument(
@@ -773,6 +887,34 @@ def build_parser() -> argparse.ArgumentParser:
     help="Restrict to instant / annual-duration / quarterly-duration facts.",
   )
   q.set_defaults(func=_cmd_query)
+
+  st = sub.add_parser(
+    "store",
+    help="An RDF store of many holons on disk: add | list | remove | optimize.",
+    description=(
+      "Keep many holons in one RDF store on disk (Oxigraph, embedded, no "
+      "server) and query them together with `xbrlkit query --store`. A report "
+      "is its named graphs: adding one that is already there replaces it, and "
+      "removing one leaves the others as they were. Needs the rdf extra: "
+      'pip install "xbrlkit[rdf]".'
+    ),
+  )
+  st_sub = st.add_subparsers(dest="store_command", required=True)
+  sa = st_sub.add_parser(
+    "add", help="Add holons to the store, replacing a report already in it."
+  )
+  sa.add_argument("store", help="The store's directory (created when missing).")
+  sa.add_argument("holon", nargs="+", help="One or more holon.jsonld files.")
+  sl = st_sub.add_parser("list", help="The reports in the store, by IRI.")
+  sl.add_argument("store", help="The store's directory.")
+  sr = st_sub.add_parser("remove", help="Remove reports from the store.")
+  sr.add_argument("store", help="The store's directory.")
+  sr.add_argument("report", nargs="+", help="A report IRI, as `store list` prints it.")
+  so = st_sub.add_parser(
+    "optimize", help="Compact the store on disk, once many reports are added."
+  )
+  so.add_argument("store", help="The store's directory.")
+  st.set_defaults(func=_cmd_store)
 
   va = sub.add_parser(
     "validate",
