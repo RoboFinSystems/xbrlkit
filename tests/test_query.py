@@ -329,6 +329,13 @@ def test_query_command_exit_codes(tmp_path, capsys) -> None:
   assert main([*base, "--sparql-file", str(tmp_path / "absent.rq")]) == 2
   missing = str(tmp_path / "absent.holon.jsonld")
   assert main(["query", "--in", missing, "--sparql", ask]) == 2
+  capsys.readouterr()
+  # A holon is read from its own text, here as everywhere else.
+  foreign = tmp_path / "foreign.holon.jsonld"
+  named = {**json.loads(holon.read_text()), "@context": "https://context.invalid/t"}
+  foreign.write_text(json.dumps(named), encoding="utf-8")
+  assert main(["query", "--in", str(foreign), "--sparql", ask]) == 2
+  assert "context" in capsys.readouterr().err
   # The consolidated-fact query is unchanged and still reads exactly one holon.
   assert main([*base, "--in", str(holon), "--element", "us-gaap:Revenues"]) == 2
   assert main([*base, "--format", "csv"]) == 2

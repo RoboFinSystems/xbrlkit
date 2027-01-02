@@ -178,9 +178,12 @@ def parse_holons(texts: Iterable[str]) -> Dataset:
   """Parse one or more dataset-form holons into one dataset, graphs kept apart.
 
   A query with no ``GRAPH`` clause reads the union of every named graph.
+  Raises :class:`~xbrlkit.deserialize.holon.HolonError` for a holon that uses a
+  context it does not carry.
   """
   dataset = Dataset(default_union=True)
   for text in texts:
+    require_inline_context(text)
     dataset.parse(data=text, format="json-ld")
   return dataset
 

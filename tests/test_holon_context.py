@@ -18,7 +18,7 @@ from xbrlkit.deserialize.holon import HolonError, require_inline_context
 from xbrlkit.holon import read_graphs, validate_holon
 from xbrlkit.holon.databook import databook_from_holon
 from xbrlkit.holon.workbook import workbook_from_holon
-from xbrlkit.query import parse_holon
+from xbrlkit.query import parse_holon, parse_holons
 from xbrlkit.serialize import to_holon
 
 _ELSEWHERE = "https://context.invalid/terms"
@@ -124,8 +124,9 @@ def listener():
     lambda text: databook_from_holon(text, href="acme.holon.jsonld"),
     lambda text: workbook_from_holon(text, href="acme.holon.jsonld"),
     parse_holon,
+    lambda text: parse_holons([text]),
   ],
-  ids=["read_graphs", "validate", "databook", "workbook", "query"],
+  ids=["read_graphs", "validate", "databook", "workbook", "query", "sparql"],
 )
 def test_no_reader_asks_anyone_for_a_context(read, holon_text: str, listener) -> None:
   address, seen = listener
