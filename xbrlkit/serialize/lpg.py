@@ -615,7 +615,8 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
   differs (``xbrli:shares`` one year and ``i:shares`` the next; a type named in
   full or by its local name). And an association's ``root``: an arc that two
   years share is one node, and whether its parent heads the network is each
-  filing's own, so the stack says what the newest one does. Last, an element's dimensional
+  filing's own, so the stack says what the newest one does. Last, an
+  element's dimensional
   role (hypercube, axis, domain member), which a model read back from Tavi
   infers from how its own filing uses the concept, is kept if any filing shows
   it.
@@ -681,7 +682,13 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
 def _local_names(name: Any) -> list[str]:
   """A name without what it was qualified by: ``i:shares`` and ``xbrli:shares``
   are one unit, written with whichever prefix the filing bound, and a type is
-  the same type named in full (``…#textBlockItemType``) or by its local name."""
+  the same type named in full (``…#textBlockItemType``) or by its local name.
+
+  A comparison by local name alone. For a unit the id is already its URI, so
+  nothing else can differ. For an element's type, two namespaces that reuse
+  one local name would pass as one type: not seen so far, and refusing the
+  stack for it would cost every filer whose holons spell a type two ways.
+  """
   text = str(name or "").rpartition("#")[2]
   return [part.rpartition(":")[2] for part in text.split("/")]
 

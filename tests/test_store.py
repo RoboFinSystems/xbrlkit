@@ -444,3 +444,60 @@ def test_the_all_extra_names_every_other_extra() -> None:
   (everything,) = extras["all"]
   named = set(everything.removeprefix("xbrlkit[").removesuffix("]").split(","))
   assert named == set(extras) - {"all", "dev"}
+
+
+def test_a_property_graph_build_never_replaces_what_is_not_one(
+  tmp_path, capsys
+) -> None:
+  ladybug_or_skip()
+  holons = _two_holons(tmp_path)
+  for name in ("notes.lbdb", "notes.icebug"):
+    mine = tmp_path / name
+    mine.mkdir()
+    (mine / "notes.txt").write_text("keep", encoding="utf-8")
+    assert main(["store", "build", str(mine), *holons]) == 2
+    assert "left as it is" in capsys.readouterr().err
+    assert (mine / "notes.txt").read_text(encoding="utf-8") == "keep"
+  a_file = tmp_path / "paper.icebug"
+  a_file.write_text("keep", encoding="utf-8")
+  assert main(["store", "build", str(a_file), *holons]) == 2
+  assert a_file.read_text(encoding="utf-8") == "keep"
+  capsys.readouterr()
+
+  # A tree built beside its path still says where it lives once it is moved there.
+  tree = tmp_path / "reports.icebug"
+  assert main(["store", "build", str(tree), *holons]) == 0
+  assert main(["store", "build", str(tree), holons[0]]) == 0
+  schema = (tree / "schema.cypher").read_text(encoding="utf-8")
+  assert tree.resolve().as_posix() in schema and ".building" not in schema
+  capsys.readouterr()
+  assert main(["store", "list", str(tree)]) == 0
+  assert "1 reports" in capsys.readouterr().err
+  assert [p.name for p in tmp_path.iterdir() if "building" in p.name] == []
+
+
+def test_store_add_fills_an_empty_folder(tmp_path, capsys) -> None:
+  holons = _two_holons(tmp_path)
+  empty = tmp_path / "reports"
+  empty.mkdir()
+  assert main(["store", "add", str(empty), holons[0]]) == 0
+  assert main(["store", "list", str(empty)]) == 0
+  assert "1 reports" in capsys.readouterr().err
+  other = tmp_path / "other"
+  other.mkdir()
+  assert main(["store", "remove", str(other), _ACME]) == 2
+  assert main(["store", "optimize", str(other)]) == 2
+
+
+def test_cypher_cells_are_plain_text_and_the_row_cap_is_at_least_one(
+  tmp_path, capsys
+) -> None:
+  ladybug_or_skip()
+  lpg = str(tmp_path / "reports.lbdb")
+  assert main(["store", "build", lpg, *_two_holons(tmp_path)]) == 0
+  capsys.readouterr()
+  flags = "MATCH (f:Fact) RETURN DISTINCT f.has_dimensions AS d ORDER BY d"
+  assert main(["query", "--store", lpg, "--cypher", flags, "--format", "csv"]) == 0
+  assert capsys.readouterr().out.splitlines() == ["d", "false", "true"]
+  assert main(["query", "--store", lpg, "--cypher", flags, "--max-rows", "0"]) == 2
+  assert "--max-rows" in capsys.readouterr().err

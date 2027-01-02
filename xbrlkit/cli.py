@@ -421,6 +421,9 @@ def _cmd_query_cypher(args: argparse.Namespace) -> int:
       file=sys.stderr,
     )
     return 2
+  if args.max_rows < 1:
+    print("error: --max-rows is at least 1", file=sys.stderr)
+    return 2
   try:
     from .store import store_kind
 
@@ -447,10 +450,7 @@ def _cmd_query_cypher(args: argparse.Namespace) -> int:
     sys.stdout.write(json.dumps(answer, indent=2, default=str) + "\n")
     return 0
   columns = answer["columns"]
-  rows = [
-    ["" if row.get(c) is None else str(row.get(c)) for c in columns]
-    for row in answer["rows"]
-  ]
+  rows = [[_cell(row.get(c)) for c in columns] for row in answer["rows"]]
   sys.stdout.write(format_rows(columns, rows, args.format))
   if answer["row_count"] > len(rows):
     print(
@@ -458,6 +458,16 @@ def _cmd_query_cypher(args: argparse.Namespace) -> int:
       file=sys.stderr,
     )
   return 0
+
+
+def _cell(value: object) -> str:
+  """One Cypher value as table or CSV text. The runner hands back numbers,
+  strings, booleans and nulls, and anything else already as text."""
+  if value is None:
+    return ""
+  if isinstance(value, bool):
+    return "true" if value else "false"
+  return str(value)
 
 
 def _open_store(path: str) -> Any:
@@ -513,7 +523,9 @@ def _cmd_store(args: argparse.Namespace) -> int:
 
     # The rest change a store one report at a time, which an RDF store can do
     # and a stacked property graph cannot: it shares its nodes between reports.
-    existing = Path(args.store).exists()
+    target = Path(args.store)
+    # An empty folder is somewhere to put a store, not one: `add` may fill it.
+    existing = target.exists() and not (target.is_dir() and not any(target.iterdir()))
     kind = store_kind(args.store) if existing else _kind_for_add(args.store)
     if kind != "rdf":
       raise ValueError(
