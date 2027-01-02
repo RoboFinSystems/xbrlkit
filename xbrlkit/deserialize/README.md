@@ -65,6 +65,11 @@ Two things the importer recovers that are not obvious:
   text and role — so those are hung back on the concept. Without it a holon
   written before the label terms existed renders a statement under standard
   labels the filer did not choose (40 of 46 rows on Boeing's balance sheet).
+- **A dimensional relationship written twice is read once.** A holon or model
+  document written by an earlier xbrlkit carries each one a second time, with
+  `XBRL-dimensions` (Arelle's name for the group, not an arcrole) where its
+  arcrole should be. That copy is left out, so a graph built from an older
+  file has the rows a fresh parse gives.
 - **A fact carrying a language is a text fact.** Neither the declared type nor
   the value domain can answer it — `dei:centralIndexKeyItemType` and
   `dei:yesNoItemType` both derive from token and only one takes a language — so

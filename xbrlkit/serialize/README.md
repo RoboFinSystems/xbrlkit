@@ -245,10 +245,12 @@ So is everything a platform derives from the filed facts: no fact here hangs
 off `ENTITY_HAS_FACT_SET` or has a `FACT_DERIVED_FROM_FACT` edge, and the four
 `Fact` columns that describe a derived fact (`fiscal_year`, `fiscal_period`,
 `basis`, `check_status`) are empty on every row.
-The projection is checked row for row against the platform's own processor on
-the 26-filing corpus; the two explained differences are association ids (random
-on the platform, derived from the arc here) and exact duplicate arcs inside
-Arelle's aggregate `XBRL-dimensions` network, which the derived ids collapse.
+The projection was checked row for row against the platform's former processor
+on the 26-filing corpus, with two explained differences. Association ids were
+random on the platform and are derived from the arc here. And that processor
+wrote each dimensional relationship a second time, under `XBRL-dimensions`,
+Arelle's own name for the group of dimensional arcroles: the parse leaves that
+copy out, so an `Association` row's `arcrole` is always the relationship's own.
 
 ### A filer outside EDGAR
 

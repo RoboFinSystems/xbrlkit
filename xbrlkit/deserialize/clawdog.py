@@ -28,6 +28,7 @@ from ..model import (
   Unit,
   XbrlFact,
   XbrlModel,
+  is_arcrole,
 )
 from ..namespaces import ENTITY_SCHEME
 from ..serialize.clawdog import CLAWDOG_VOCAB, DOCTYPE_CLAWDOG, STANDARD_LABEL
@@ -410,6 +411,17 @@ def _networks(nodes: Sequence[Mapping[str, Any]]) -> list[Network]:
     role_uri = _text(_prop(node, "roleURI"))
     if kind is None or not role_uri:
       continue
+    written = [arc for arc in _list(_prop(node, "arcs")) if isinstance(arc, Mapping)]
+    # A document written before the parse left them out carries a role's
+    # dimensional relationships a second time, as a network of its own under
+    # Arelle's name for the group.
+    kept = [
+      arc
+      for arc in written
+      if is_arcrole(stated := _text(_prop(arc, "arcrole"))) or not stated
+    ]
+    if written and not kept:
+      continue
     networks.append(
       Network(
         role_uri=role_uri,
@@ -428,8 +440,7 @@ def _networks(nodes: Sequence[Mapping[str, Any]]) -> list[Network]:
             is_root=_bool(_prop(_mapping(arc), "isRoot")),
             target_role=_text(_prop(_mapping(arc), "targetRole")),
           )
-          for arc in _list(_prop(node, "arcs"))
-          if isinstance(arc, Mapping)
+          for arc in kept
         ],
         block_type=_text(_prop(node, "blockType")),
         structure_order=_int(_prop(node, "structureOrder")),
