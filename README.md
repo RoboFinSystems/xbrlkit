@@ -252,17 +252,27 @@ xbrlkit query --store reports.oxigraph --sparql-file assets.rq
 xbrlkit store remove reports.oxigraph https://robosystems.ai/report/0000320193-23-000106
 ```
 
+- **The same queries, the same answers.** A query written for `--in` runs
+  unchanged with `--store`, under the same guard (read-only, no `SERVICE`, no
+  `FROM`) and with the same `--format` and exit codes. `assets.rq` above now
+  returns total assets for every report in the store.
 - **A report is its named graphs.** Adding a report that is already in the
-  store replaces it, lineage graph and all; removing one drops its graphs and
-  leaves every other report as it was. Neither rebuilds the store.
-- **The same queries, the same guard.** Read-only, no `SERVICE`, no `FROM`,
-  and the same `--format` and exit codes as `--in`.
-- **Write a report's patterns inside `GRAPH ?g { … }`.** Outside one, Oxigraph
-  matches a triple once for every graph that states it, where `--in` matches
-  it once. Every report that uses an element describes it, so a join through
-  `us-gaap:Assets` with no `GRAPH` clause repeats each row once per
-  description and takes minutes in a large store. Inside `GRAPH ?g { … }` the
-  join stays within one report's graph, is exact, and takes seconds:
+  store replaces it, lineage graph and all; removing one leaves every other
+  report as it was. Neither rebuilds the store.
+- **A query with no `GRAPH` clause reads the reports merged**; `GRAPH ?g { … }`
+  reads one graph of one report at a time. The store keeps the merge itself:
+  every report describes the elements it uses, so the same statement sits in
+  thousands of graphs, and each is held once more in the store's default
+  graph. That copy is what makes a plain query exact, and it costs disk.
+- **Reports share the standard taxonomy's elements and nothing else**, and
+  those only within one taxonomy year (`us-gaap/2024#Assets` and
+  `us-gaap/2025#Assets` are two nodes with one `rs:internalId`). So a
+  comparison across reports joins on a value both hold: an element's or a
+  filer's `rs:internalId`, a period's dates.
+- **Put the narrow part of a query first.** Oxigraph runs what it is given
+  more literally than a SQL planner would. `?report rs:entity ?entity` also
+  matches every fact of that entity, so pick the reports in a subquery before
+  joining their facts:
 
   ```sparql
   PREFIX rs:    <https://robosystems.ai/vocab/>
@@ -271,29 +281,26 @@ xbrlkit store remove reports.oxigraph https://robosystems.ai/report/0000320193-2
 
   # Total assets at each report's own year end, largest first.
   SELECT ?name ?end ?value WHERE {
-    GRAPH ?g {
-      ?report a rs:Report ; rs:entity ?entity ; rs:periodEndDate ?end .
-      ?entity skos:prefLabel ?name .
-      ?element rs:internalId "us-gaap:Assets" .
-      ?fact rs:element ?element ; rs:period ?period ; rs:numericValue ?value .
-      ?period xbrli:instant ?end .
-      FILTER NOT EXISTS { ?fact rs:dimension ?member }
-    }
+    { SELECT ?entity ?end WHERE {
+        ?report a rs:Report ; rs:entity ?entity ; rs:periodEndDate ?end } }
+    ?entity skos:prefLabel ?name .
+    ?element rs:internalId "us-gaap:Assets" .
+    ?fact rs:entity ?entity ; rs:element ?element ;
+          rs:period ?period ; rs:numericValue ?value .
+    ?period xbrli:instant ?end .
+    FILTER NOT EXISTS { ?fact rs:dimension ?member }
   }
   ORDER BY DESC(?value) LIMIT 10
   ```
 
-- **Comparing reports is two `GRAPH` blocks joined on a value** both hold: a
-  filer's identifier (`rs:internalId` on its `rs:Entity`), a period's dates,
-  an element's `rs:internalId`. Reports share no nodes but the standard
-  taxonomy's elements, and those only within one taxonomy year
-  (`us-gaap/2024#Assets` and `us-gaap/2025#Assets` are different nodes with
-  the same `rs:internalId`).
 - **What it costs**, measured on 1,194 annual reports (7.4 GB of holons, 98.5
-  million quads) on a laptop: nine minutes to load, 16.5 GB on disk after
-  `optimize`, and the query above in under two seconds with about 160 MB of
-  memory. Adding a report takes memory in proportion to its file, roughly
-  180 MB for a typical 5 MB holon and 1 GB for a 35 MB one.
+  million quads) on a laptop: 16 minutes to load, 21.5 GB on disk after
+  `optimize`, the query above in 0.4 seconds, and `assets.rq` over every
+  report in about a second. Replacing a typical report takes about 3 seconds,
+  the largest 25. Adding a report takes memory in proportion to its file:
+  roughly 300 MB for a typical 5 MB holon and 1.3 GB for a 35 MB one. A
+  question that touches every fact in the store, such as how many filers
+  report each concept, takes tens of seconds.
 
 From Python it is `xbrlkit.store.HolonStore(path)`, with `add_file`, `remove`,
 `reports` and `query`.

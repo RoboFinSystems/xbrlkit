@@ -21,21 +21,30 @@ the store holds every report apart from the others:
 - **Adding a report that is already there replaces it.** Every graph of that
   report is dropped first, so a holon and its lineage holon are one report
   and a newer generation leaves nothing of the older one behind.
-- **Removing a report drops its graphs** and touches nothing else.
-- **A query with no ``GRAPH`` clause reads every report**; ``GRAPH`` narrows
-  it. The guard is :func:`xbrlkit.query.check_sparql`: read-only, and nothing
-  that reaches another server.
+- **Removing a report drops its graphs** and leaves every other report as it
+  was.
+- **A query with no ``GRAPH`` clause reads every report, merged**; ``GRAPH``
+  narrows it to one report's graph. The guard is
+  :func:`xbrlkit.query.check_sparql`: read-only, and nothing that reaches
+  another server.
 
-**Write a report's patterns inside ``GRAPH ?g { … }``.** Outside one, Oxigraph
-matches a triple once for every graph that states it, where rdflib (and
-:mod:`xbrlkit.query`) match it once. An element's description is stated in two
-graphs of every report that uses it, so a join through a common element with
-no ``GRAPH`` clause repeats each row thousands of times in a large store and
-takes minutes; the same join inside ``GRAPH ?g { … }`` stays within one graph,
-is exact, and takes seconds. A comparison across reports is two such blocks
-joined on a value both hold (a filer's identifier, a period's dates, an
-element's ``rs:internalId``): reports share no nodes but the standard
-taxonomy's elements, and those only within one taxonomy year.
+**The merge is kept, not computed.** Every holon describes the elements it
+uses, in two of its graphs, so the same statement sits in thousands of graphs
+of a large store, and Oxigraph asked to read all graphs together matches it
+once for each. So the store also holds every statement once in its default
+graph, the merge of all the reports, and a query with no ``GRAPH`` clause
+reads that: the same answer :mod:`xbrlkit.query` gives over the same holons.
+Removing a report takes out of the merge only what no other report still
+states. The price is disk, about three quarters more than the reports alone.
+
+Reports share the standard taxonomy's elements and nothing else, and those
+only within one taxonomy year (``us-gaap/2024#Assets`` and
+``us-gaap/2025#Assets`` are two nodes with one ``rs:internalId``). A comparison
+across reports therefore joins on a value both hold: an element's or a
+filer's ``rs:internalId``, a period's dates.
+
+A statement whose object is not a valid IRI is left out, as JSON-LD says it
+should be; rdflib keeps it as a path on the machine that read the file.
 """
 
 from __future__ import annotations
@@ -43,6 +52,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Iterable
+from itertools import chain
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -95,8 +105,9 @@ class HolonStore:
     self.read_only = read_only
 
   def __len__(self) -> int:
-    """Quads in the store."""
-    return len(self._store)
+    """Statements in the merge of every report. Counting them is a scan."""
+    count = self._store.query("SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }")
+    return int(next(iter(count))["n"].value)
 
   def add(self, text: str) -> AddedReport:
     """Load one holon, replacing the report if the store already holds it.
@@ -130,8 +141,12 @@ class HolonStore:
 
     replaced = self._drop(root)
     # Not one transaction with the drop: an interrupted add leaves the report
-    # out of the store, and adding the same file again puts it right.
-    self._store.bulk_extend(quads)
+    # out of the store or out of the merge, and adding the same file again
+    # puts it right.
+    merge = ox.DefaultGraph()
+    self._store.bulk_extend(
+      chain(quads, (ox.Quad(q.subject, q.predicate, q.object, merge) for q in quads))
+    )
     return AddedReport(
       iri=root,
       graphs=tuple(k for k in _GRAPHS if k in found),
@@ -145,7 +160,10 @@ class HolonStore:
     return self.add(Path(path).read_text(encoding="utf-8"))
 
   def remove(self, report: str) -> bool:
-    """Drop every graph of the report with this IRI. False when none was there."""
+    """Drop the report with this IRI: its graphs, and what only it stated.
+
+    False when the store held no such report.
+    """
     return self._drop(report)
 
   def reports(self) -> list[StoredReport]:
@@ -171,12 +189,12 @@ class HolonStore:
     renders any of them as text. Raises what
     :func:`xbrlkit.query.check_sparql` raises.
 
-    Patterns outside a ``GRAPH`` clause match a triple once per graph that
-    states it (see the module docstring); ``GRAPH ?g { … }`` is exact.
+    Patterns outside a ``GRAPH`` clause read the merge of every report;
+    ``GRAPH ?g { … }`` reads one graph of one report at a time.
     """
     check_sparql(sparql)
     try:
-      return self._store.query(sparql, use_default_graph_as_union=True)
+      return self._store.query(sparql)
     except SyntaxError as exc:
       raise SparqlError(f"Not a valid SPARQL query: {exc}") from None
 
@@ -189,13 +207,35 @@ class HolonStore:
     self._store.flush()
 
   def _drop(self, root: str) -> bool:
-    dropped = False
-    for kind in _GRAPHS:
-      name = self._ox.NamedNode(f"{root}#{kind}")
-      if self._store.contains_named_graph(name):
-        self._store.remove_graph(name)
-        dropped = True
-    return dropped
+    ox, store = self._ox, self._store
+    names = [ox.NamedNode(f"{root}#{kind}") for kind in _GRAPHS]
+    names = [name for name in names if store.contains_named_graph(name)]
+    if not names:
+      return False
+    # What no other report states leaves the merge with this one. The engine
+    # finds those in one pass, before the graphs go; and the answer is read to
+    # its end before the first write, since a write made while an iterator
+    # over an in-memory store is open never returns.
+    graphs = " ".join(f"<{name.value}>" for name in names)
+    listed = graphs.replace(" ", ", ")
+    only_here = f"""SELECT ?s ?p ?o WHERE {{
+      {{ SELECT DISTINCT ?s ?p ?o WHERE {{
+        VALUES ?g {{ {graphs} }} GRAPH ?g {{ ?s ?p ?o }}
+      }} }}
+      FILTER NOT EXISTS {{
+        GRAPH ?other {{ ?s ?p ?o }} FILTER(?other NOT IN ({listed}))
+      }}
+    }}"""
+    merge = ox.DefaultGraph()
+    orphaned = [
+      ox.Quad(row["s"], row["p"], row["o"], merge)
+      for row in list(store.query(only_here))
+    ]
+    for name in names:
+      store.remove_graph(name)
+    for quad in orphaned:
+      store.remove(quad)
+    return True
 
 
 def add_files(store: HolonStore, paths: Iterable[str | Path]) -> list[AddedReport]:
