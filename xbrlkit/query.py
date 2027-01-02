@@ -13,17 +13,46 @@ optionally filter by period end date and period type, then dedup ``(qname,
 end)`` keeping the newest and order by end date descending. Because dimensions
 are first-class here, the same graph can *also* answer dimensional questions the
 MCP tools never expose — but parity is defined on the consolidated slice.
+
+:func:`run_sparql` runs any read-only query a caller writes, over one holon or
+several loaded together (:func:`load_holons`). Each holon keeps its own named
+graphs (``<report>#scene``, ``#projection``, ``#boundary``, and ``#lineage``
+when it carries one), and a query with no ``GRAPH`` clause reads all of them at
+once; ``GRAPH`` narrows it to one report or one kind of graph. Holons loaded
+together are a union, not a merge: they share the IRIs of the standard
+taxonomy's elements and nothing else, so a query across reports joins on an
+element, or on a value such as a period's dates.
+
+Three refusals before anything runs (:func:`check_sparql`), because the query
+layer reads files on this machine and does nothing else:
+
+- **Updates.** ``INSERT``, ``DELETE``, ``LOAD``, ``CLEAR``, ``DROP`` and the
+  rest of SPARQL Update.
+- **``SERVICE``.** A federated clause sends part of the query to another server.
+- **``FROM`` and ``FROM NAMED``.** rdflib would fetch a graph it does not hold
+  from the address named, a web address or a local file alike.
 """
 
 from __future__ import annotations
 
+import csv
+import io
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from rdflib import Dataset, Graph
+from rdflib.plugins.sparql.algebra import translateQuery
+from rdflib.plugins.sparql.parser import parseQuery, parseUpdate
+from rdflib.plugins.sparql.parserutils import CompValue
+from rdflib.plugins.sparql.sparql import Query
+from rdflib.query import Result
 
 from .deserialize.holon import require_inline_context
 from .namespaces import HOLON_VOCAB
+
+RESULT_FORMATS = ("table", "csv", "json")
 
 _CONSOLIDATED_FACTS = (
   f"PREFIX rs: <{HOLON_VOCAB}>"
@@ -135,6 +164,144 @@ def fact_grid(
     seen.add(key)
     out.append(r)
   return out
+
+
+class SparqlError(ValueError):
+  """A query that is not valid SPARQL; the message says where."""
+
+
+class SparqlRefused(SparqlError):
+  """A valid request this layer will not run: an update, ``SERVICE``, ``FROM``."""
+
+
+def parse_holons(texts: Iterable[str]) -> Dataset:
+  """Parse one or more dataset-form holons into one dataset, graphs kept apart.
+
+  A query with no ``GRAPH`` clause reads the union of every named graph.
+  Raises :class:`~xbrlkit.deserialize.holon.HolonError` for a holon that uses a
+  context it does not carry.
+  """
+  dataset = Dataset(default_union=True)
+  for text in texts:
+    require_inline_context(text)
+    dataset.parse(data=text, format="json-ld")
+  return dataset
+
+
+def load_holons(paths: Iterable[str | Path]) -> Dataset:
+  """Load one or more ``holon.jsonld`` files into one dataset for :func:`run_sparql`."""
+  return parse_holons(Path(path).read_text(encoding="utf-8") for path in paths)
+
+
+def check_sparql(query: str) -> Query:
+  """Parse a read-only query, or raise for one :func:`run_sparql` will not run.
+
+  Prefixes are the query's own: nothing is declared for it, so a query that
+  runs here runs unchanged on any other SPARQL engine.
+  """
+  try:
+    parsed = parseQuery(query)
+  except Exception as exc:
+    if _is_update(query):
+      raise SparqlRefused(
+        "Only read-only SPARQL is allowed: SELECT, ASK, CONSTRUCT or DESCRIBE. "
+        "A holon is changed by writing a new one, never by an update."
+      ) from None
+    raise SparqlError(f"Not a valid SPARQL query: {_one_line(exc)}") from None
+  try:
+    prepared = translateQuery(parsed, None, {})
+  except Exception as exc:
+    message = _one_line(exc)
+    if "namespace prefix" in message:
+      message += (
+        f". Declare each prefix the query uses, e.g. PREFIX rs: <{HOLON_VOCAB}>"
+      )
+    raise SparqlError(f"Not a valid SPARQL query: {message}") from None
+  algebra = prepared.algebra
+  if algebra.get("datasetClause"):
+    raise SparqlRefused(
+      "FROM and FROM NAMED are not allowed: they would fetch a graph from the "
+      "address named. Every loaded holon is already in scope; use "
+      "GRAPH <iri> { … } to read one named graph."
+    )
+  if "ServiceGraphPattern" in _algebra_names(algebra):
+    raise SparqlRefused(
+      "SERVICE is not allowed: it sends part of the query to another server. "
+      "Load the other data as a holon and query them together."
+    )
+  return prepared
+
+
+def run_sparql(dataset: Dataset | Graph, query: str) -> Result:
+  """Run one read-only SPARQL query over loaded holons.
+
+  The result is rdflib's: iterate a SELECT for its rows (``result.vars`` names
+  the columns), read ``askAnswer`` of an ASK, and ``graph`` of a CONSTRUCT or
+  DESCRIBE. :func:`format_result` renders any of them as text.
+  """
+  return dataset.query(check_sparql(query))
+
+
+def format_result(result: Result, fmt: str = "table") -> str:
+  """Render a query result as text.
+
+  A SELECT is a ``table`` (aligned columns, terms by their plain value), ``csv``
+  or ``json`` (the two W3C result formats). An ASK is ``true`` or ``false``. A
+  CONSTRUCT or DESCRIBE is Turtle whatever ``fmt`` is, since its answer is a
+  graph and not rows.
+  """
+  if fmt not in RESULT_FORMATS:
+    raise ValueError(f"unknown format {fmt!r}; one of {', '.join(RESULT_FORMATS)}")
+  if result.type in ("CONSTRUCT", "DESCRIBE"):
+    return result.graph.serialize(format="turtle").strip() + "\n"
+  if fmt == "json":
+    return result.serialize(format="json").decode("utf-8") + "\n"
+  if result.type == "ASK":
+    return ("true" if result.askAnswer else "false") + "\n"
+  header = [str(v) for v in result.vars or []]
+  rows = [["" if term is None else str(term) for term in row] for row in result]
+  if fmt == "csv":
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    return out.getvalue()
+  widths = [len(name) for name in header]
+  for row in rows:
+    widths = [max(width, len(cell)) for width, cell in zip(widths, row, strict=True)]
+  lines = [
+    "  ".join(cell.ljust(width) for cell, width in zip(line, widths, strict=True))
+    for line in [header, ["-" * width for width in widths], *rows]
+  ]
+  return "\n".join(line.rstrip() for line in lines) + "\n"
+
+
+def _is_update(text: str) -> bool:
+  try:
+    parseUpdate(text)
+  except Exception:
+    return False
+  return True
+
+
+def _algebra_names(node: Any, found: set[str] | None = None) -> set[str]:
+  """Every algebra node name under ``node``, wherever it is nested."""
+  found = set() if found is None else found
+  if isinstance(node, CompValue):
+    found.add(node.name)
+    for value in node.values():
+      _algebra_names(value, found)
+  elif isinstance(node, Mapping):
+    for value in node.values():
+      _algebra_names(value, found)
+  elif isinstance(node, (list, tuple, set, frozenset)):
+    for value in node:
+      _algebra_names(value, found)
+  return found
+
+
+def _one_line(exc: Exception) -> str:
+  return " ".join(str(exc).split()) or type(exc).__name__
 
 
 def _iso(node: object) -> str | None:

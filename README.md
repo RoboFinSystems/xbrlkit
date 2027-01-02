@@ -175,13 +175,64 @@ A holon is the file the other commands take:
 xbrlkit validate output/0000320193-23-000106.holon.jsonld   # checked against the format, graph by graph
 xbrlkit databook output/0000320193-23-000106.holon.jsonld   # Markdown tables, with the facts as RDF
 xbrlkit workbook output/0000320193-23-000106.holon.jsonld   # Excel, a sheet per section (the xlsx extra)
-xbrlkit query --in output/0000320193-23-000106.holon.jsonld --element us-gaap:Assets
+xbrlkit query --in output/0000320193-23-000106.holon.jsonld --element us-gaap:Assets   # its consolidated facts
 ```
 
 Each format is described in
 [`serialize/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serialize/README.md),
 and the holon itself in
 [`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md).
+
+### Query a holon with SPARQL
+
+A holon is RDF, so `xbrlkit query` also runs any read-only SPARQL query over
+it, in memory, with no server:
+
+```sparql
+# assets.rq
+PREFIX rs:    <https://robosystems.ai/vocab/>
+PREFIX xbrli: <http://www.xbrl.org/2003/instance#>
+
+SELECT ?end ?value WHERE {
+  ?fact a rs:Fact ;
+        rs:element ?element ;
+        rs:period ?period ;
+        rs:numericValue ?value .
+  ?element rs:internalId "us-gaap:Assets" .
+  ?period xbrli:instant ?end .
+  FILTER NOT EXISTS { ?fact rs:dimension ?member }   # the consolidated total
+}
+ORDER BY DESC(?end)
+```
+
+```bash
+xbrlkit query --in output/0000320193-23-000106.holon.jsonld --sparql-file assets.rq
+# end         value
+# ----------  ------------
+# 2023-09-30  352583000000
+# 2022-09-24  352755000000
+```
+
+- **One holon or several.** Repeat `--in` and the query reads them together.
+  Each report keeps its own named graphs (`<report>#scene`, `#projection`,
+  `#boundary`): a query with no `GRAPH` clause reads all of them, and `GRAPH`
+  narrows it to one report or one kind of graph. Reports loaded together are a
+  union, not a merge. They share the standard taxonomy's elements and nothing
+  else, so a query across reports joins on an element, or on a value such as a
+  period's dates.
+- **The query declares its own prefixes**, so it runs unchanged on any other
+  SPARQL engine. `--sparql '…'` takes it inline.
+- **Read-only, and on this machine.** An update, a `SERVICE` clause, and `FROM`
+  or `FROM NAMED` are refused before anything runs (exit code 2; 1 for a query
+  that is not valid).
+- **`--format table | csv | json`** for the rows. The table prints plain
+  values, so use `csv` or `json` when a script reads the result. A `CONSTRUCT`
+  or `DESCRIBE` prints Turtle.
+- **rdflib does the work**, which suits a report or a handful: a join across
+  dozens of filings gets slow. Nothing caps what a query costs, so give one
+  that could return a great deal a `LIMIT`.
+
+From Python it is `xbrlkit.query.load_holons([...])` and `run_sparql(dataset, query)`.
 
 ### NSE financial results filings
 
