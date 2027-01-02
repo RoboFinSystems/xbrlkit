@@ -2690,8 +2690,8 @@ async def test_server_lists_and_calls_tools(
 
   from xbrlkit.serve import build_server
 
-  # The surface without the lpg extra, which is what `xbrlkit[mcp]` installs.
-  server = build_server(session, tmp_path, graph_tools=False)
+  # The surface without the lpg and rdf extras, which is what `xbrlkit[mcp]` installs.
+  server = build_server(session, tmp_path, graph_tools=False, rdf_tools=False)
   async with Client(server) as client:
     listed = await client.list_tools()
     names = {t.name for t in listed.tools}
@@ -2767,6 +2767,92 @@ async def test_graph_tools_stack_and_query_over_mcp(
       "export_filing", {"format": "tavi", "filings": ["acme", "acme-2025"]}
     )
     assert "one document per filing" in json.loads(refused.content[0].text)["error"]
+
+
+STACKED_REVENUE_SPARQL = """
+PREFIX rs: <https://robosystems.ai/vocab/>
+PREFIX xbrli: <http://www.xbrl.org/2003/instance#>
+SELECT ?report (MAX(?value) AS ?revenue) WHERE {
+  ?r a rs:Report ; rs:accessionNumber ?report ; rs:entity ?entity .
+  GRAPH ?g { ?r a rs:Report . ?fact a rs:Fact ; rs:element ?element ;
+             rs:period ?period ; rs:numericValue ?value . }
+  ?element rs:internalId "us-gaap:Revenues" .
+  ?period xbrli:endDate "2024-12-31"^^<http://www.w3.org/2001/XMLSchema#date> .
+  FILTER NOT EXISTS { ?fact rs:dimension ?member }
+} GROUP BY ?report ORDER BY ?report LIMIT 10
+"""
+
+
+@pytest.mark.asyncio
+async def test_rdf_tools_write_a_store_and_query_it_over_mcp(
+  session: FilingSession, loaded: LoadedFiling, tmp_path: Path
+) -> None:
+  pytest.importorskip("pyoxigraph")
+  from mcp.client import Client
+
+  from xbrlkit.serve import build_server
+
+  second = _next_year(loaded)
+  session._filings[second.id] = second
+  server = build_server(session, tmp_path, graph_tools=False, rdf_tools=True)
+  async with Client(server) as client:
+    listed = {t.name: t for t in (await client.list_tools()).tools}
+    assert "run_sparql" in listed and "run_cypher" not in listed
+    assert "run_sparql queries it" in (listed["export_filing"].description or "")
+
+    exported = await client.call_tool(
+      "export_filing", {"format": "triplestore", "filings": ["acme", "acme-2025"]}
+    )
+    written = json.loads(exported.content[0].text)
+    assert written["graph"].endswith(".oxigraph") and written["counts"]["reports"] == 2
+    answered = await client.call_tool(
+      "run_sparql", {"query": STACKED_REVENUE_SPARQL, "graph": written["graph"]}
+    )
+    answer = json.loads(answered.content[0].text)
+    # The same two numbers run_cypher reads from the stacked property graph.
+    assert [r["revenue"] for r in answer["rows"]] == [1_000_450.0, 1_100_000.0]
+    assert answer["graph"] == written["graph"] and answer["row_count"] == 2
+
+    # One filing on its own, and the newest store when none is named.
+    single = await client.call_tool(
+      "export_filing", {"format": "triplestore", "filing": "acme"}
+    )
+    assert json.loads(single.content[0].text)["counts"]["reports"] == 1
+    asked = await client.call_tool("run_sparql", {"query": "ASK { ?s ?p ?o }"})
+    assert json.loads(asked.content[0].text)["answer"] is True
+
+    for query, said in (
+      ("DELETE WHERE { ?s ?p ?o }", "read-only"),
+      ("SELECT * WHERE { SERVICE <https://example.org/s> { ?s ?p ?o } }", "SERVICE"),
+      ("SELEKT nothing", "Not a valid SPARQL query"),
+    ):
+      refused = await client.call_tool("run_sparql", {"query": query})
+      assert said in json.loads(refused.content[0].text)["error"]
+    missing = await client.call_tool(
+      "run_sparql", {"query": "ASK { ?s ?p ?o }", "graph": "nope"}
+    )
+    assert "no triplestore 'nope'" in json.loads(missing.content[0].text)["error"]
+
+
+@pytest.mark.asyncio
+async def test_rdf_tools_follow_the_rdf_extra(
+  session: FilingSession, tmp_path: Path
+) -> None:
+  from mcp.client import Client
+
+  from xbrlkit.serve import build_server
+
+  for enabled in (True, False):
+    server = build_server(session, tmp_path, graph_tools=False, rdf_tools=enabled)
+    async with Client(server) as client:
+      listed = {t.name: t for t in (await client.list_tools()).tools}
+    assert ("run_sparql" in listed) is enabled
+    assert (
+      "run_sparql queries it" in (listed["export_filing"].description or "")
+    ) is enabled
+  # Nothing to query yet is said plainly, not as an engine error.
+  with pytest.raises(tools.ToolError, match="no triplestore to query"):
+    tools.run_sparql(tmp_path, "ASK { ?s ?p ?o }")
 
 
 @pytest.mark.asyncio
