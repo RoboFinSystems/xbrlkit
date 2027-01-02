@@ -18,6 +18,7 @@ It is a command line, a Python library and a local MCP server. Reports render in
 | Ask questions of a filing from an MCP client | `uvx --from "xbrlkit[mcp]@latest" xbrlkit serve` |
 | Save a filing as one portable file | `xbrlkit fetch --ticker NVDA` |
 | Turn that file into Markdown or Excel | `xbrlkit databook <file>` · `xbrlkit workbook <file>` |
+| Query one report or a thousand in SPARQL | `xbrlkit query --sparql …` · `xbrlkit store add …` |
 | Build a report from your own numbers, and check it | `build_report` · `ReportDraft` · `check_report` |
 
 ## Quick Start
@@ -184,10 +185,10 @@ Each format is described in
 and the holon itself in
 [`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md).
 
-### Query a holon with SPARQL
+### Query reports with SPARQL
 
-A holon is RDF, so `xbrlkit query` also runs any read-only SPARQL query over
-it, in memory, with no server:
+A holon is RDF, so `xbrlkit query` runs any read-only SPARQL query over it:
+one report, several, or a store of thousands.
 
 ```sparql
 # assets.rq
@@ -207,103 +208,30 @@ ORDER BY DESC(?end)
 ```
 
 ```bash
+# One report, in memory. Repeat --in to read several together.
 xbrlkit query --in output/0000320193-23-000106.holon.jsonld --sparql-file assets.rq
 # end         value
 # ----------  ------------
 # 2023-09-30  352583000000
 # 2022-09-24  352755000000
-```
 
-- **One holon or several.** Repeat `--in` and the query reads them together.
-  Each report keeps its own named graphs (`<report>#scene`, `#projection`,
-  `#boundary`): a query with no `GRAPH` clause reads all of them, and `GRAPH`
-  narrows it to one report or one kind of graph. Reports loaded together are a
-  union, not a merge. They share the standard taxonomy's elements and nothing
-  else, so a query across reports joins on an element, or on a value such as a
-  period's dates.
-- **The query declares its own prefixes**, so it runs unchanged on any other
-  SPARQL engine. `--sparql '…'` takes it inline.
-- **Read-only, and on this machine.** An update, a `SERVICE` clause, and `FROM`
-  or `FROM NAMED` are refused before anything runs (exit code 2; 1 for a query
-  that is not valid).
-- **`--format table | csv | json`** for the rows. The table prints plain
-  values, so use `csv` or `json` when a script reads the result. A `CONSTRUCT`
-  or `DESCRIBE` prints Turtle.
-- **rdflib does the work**, which suits a report or a handful: a join across
-  dozens of filings gets slow. Nothing caps what a query costs, so give one
-  that could return a great deal a `LIMIT`.
-
-From Python it is `xbrlkit.query.load_holons([...])` and `run_sparql(dataset, query)`.
-
-### Keep many reports in an RDF store
-
-Past a handful of reports, keep them in a store on disk and query that. The
-store is [Oxigraph](https://github.com/oxigraph/oxigraph), embedded in the
-process like LadybugDB is for the property graph: a directory, no server.
-
-```bash
-pip install "xbrlkit[rdf]"
-
+# Past a handful, keep them in a store on disk (the rdf extra) and ask it the same query.
 xbrlkit store add reports.oxigraph output/*.holon.jsonld
-# added     https://robosystems.ai/report/0000320193-23-000106  50,046 quads
-xbrlkit store list reports.oxigraph
-xbrlkit store optimize reports.oxigraph      # once, after a large load
 xbrlkit query --store reports.oxigraph --sparql-file assets.rq
-xbrlkit store remove reports.oxigraph https://robosystems.ai/report/0000320193-23-000106
 ```
 
-- **The same queries, the same answers.** A query written for `--in` runs
-  unchanged with `--store`, under the same guard (read-only, no `SERVICE`, no
-  `FROM`) and with the same `--format` and exit codes. `assets.rq` above now
-  returns total assets for every report in the store.
-- **A report is its named graphs.** Adding a report that is already in the
-  store replaces it, lineage graph and all; removing one leaves every other
-  report as it was. Neither rebuilds the store.
-- **A query with no `GRAPH` clause reads the reports merged**; `GRAPH ?g { … }`
-  reads one graph of one report at a time. The store keeps the merge itself:
-  every report describes the elements it uses, so the same statement sits in
-  thousands of graphs, and each is held once more in the store's default
-  graph. That copy is what makes a plain query exact, and it costs disk.
-- **Reports share the standard taxonomy's elements and nothing else**, and
-  those only within one taxonomy year (`us-gaap/2024#Assets` and
-  `us-gaap/2025#Assets` are two nodes with one `rs:internalId`). So a
-  comparison across reports joins on a value both hold: an element's or a
-  filer's `rs:internalId`, a period's dates.
-- **Put the narrow part of a query first.** Oxigraph runs what it is given
-  more literally than a SQL planner would. `?report rs:entity ?entity` also
-  matches every fact of that entity, so pick the reports in a subquery before
-  joining their facts:
+- **Read-only, and on this machine**: an update, a `SERVICE` clause, and `FROM` or `FROM NAMED` are refused before anything runs
+- **The same answer either way**: `--in` reads the files with rdflib, `--store` reads an embedded [Oxigraph](https://github.com/oxigraph/oxigraph) store (a directory, no server), and a query written for one runs unchanged on the other
+- **Every report, or one**: a query with no `GRAPH` clause reads the reports merged; `GRAPH` narrows it to one report's graph
+- **A report at a time**: `store add` replaces a report already in the store, and `store remove` leaves the others as they were (`store list`, `store optimize`)
+- **Output**: `--format table | csv | json` for the rows, Turtle for a `CONSTRUCT`; `--sparql '…'` takes the query inline
+- **How far it goes**: rdflib suits a handful of reports; the store held 1,194 annual reports (21.5 GB on disk) and answered the query above across all of them in about a second
 
-  ```sparql
-  PREFIX rs:    <https://robosystems.ai/vocab/>
-  PREFIX xbrli: <http://www.xbrl.org/2003/instance#>
-  PREFIX skos:  <http://www.w3.org/2004/02/skos/core#>
-
-  # Total assets at each report's own year end, largest first.
-  SELECT ?name ?end ?value WHERE {
-    { SELECT ?entity ?end WHERE {
-        ?report a rs:Report ; rs:entity ?entity ; rs:periodEndDate ?end } }
-    ?entity skos:prefLabel ?name .
-    ?element rs:internalId "us-gaap:Assets" .
-    ?fact rs:entity ?entity ; rs:element ?element ;
-          rs:period ?period ; rs:numericValue ?value .
-    ?period xbrli:instant ?end .
-    FILTER NOT EXISTS { ?fact rs:dimension ?member }
-  }
-  ORDER BY DESC(?value) LIMIT 10
-  ```
-
-- **What it costs**, measured on 1,194 annual reports (7.4 GB of holons, 98.5
-  million quads) on a laptop: 16 minutes to load, 21.5 GB on disk after
-  `optimize`, the query above in 0.4 seconds, and `assets.rq` over every
-  report in about a second. Replacing a typical report takes about 3 seconds,
-  the largest 25. Adding a report takes memory in proportion to its file:
-  roughly 300 MB for a typical 5 MB holon and 1.3 GB for a 35 MB one. A
-  question that touches every fact in the store, such as how many filers
-  report each concept, takes tens of seconds.
-
-From Python it is `xbrlkit.store.HolonStore(path)`, with `add_file`, `remove`,
-`reports` and `query`.
+How reports join, how to write a query the store runs quickly, and what it
+costs are in
+[`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md#querying-holons-sparql-and-the-rdf-store).
+From Python it is `xbrlkit.query.load_holons` and `run_sparql`, or
+`xbrlkit.store.HolonStore`.
 
 ### NSE financial results filings
 
@@ -488,8 +416,9 @@ that reaches into Arelle's `ModelXbrl` directly is bypassing it.
 | [`serve`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serve/README.md) | The local MCP server |
 
 `author.py` and `check.py` build and check a report from rows, `query.py` runs
-SPARQL over a holon, `cypher.py` runs read-only Cypher over a built graph, and
-`view.py` is the loopback server behind `xbrlkit view`.
+SPARQL over a holon, `store.py` keeps many holons in an RDF store, `cypher.py`
+runs read-only Cypher over a built graph, and `view.py` is the loopback server
+behind `xbrlkit view`.
 
 **Where it runs:**
 
