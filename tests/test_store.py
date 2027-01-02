@@ -76,7 +76,7 @@ def test_a_plain_query_reads_the_merge_and_answers_as_rdflib_does() -> None:
   )
   for query, rows in ((_ELEMENT, 1), (join, 6), (_COUNT, 1)):
     assert _rows(store.query(query)) == _rows(run_sparql(dataset, query)) == rows
-  assert len(store) == int(next(iter(run_sparql(dataset, _COUNT)))[0])
+  assert store.count() == int(next(iter(run_sparql(dataset, _COUNT)))[0])
   # GRAPH still reads each graph on its own.
   scoped = _ELEMENT.replace("WHERE { ", "WHERE { GRAPH ?g { ") + " }"
   assert _rows(store.query(scoped)) == 4
@@ -86,11 +86,11 @@ def test_adding_a_report_again_replaces_it() -> None:
   store = HolonStore()
   first = store.add(to_holon(_model()))
   store.add(to_holon(_other_model()))
-  before = len(store)
+  before = store.count()
 
   again = store.add(to_holon(_model()))
   assert again.replaced and again.quads == first.quads
-  assert len(store) == before
+  assert store.count() == before
   assert len(store.reports()) == 2
   assert _values(store.query(_FACTS)) == [600.0, 600.0, 900.0, 900.0, 1000.0, 1000.0]
 
@@ -107,7 +107,7 @@ def test_a_holon_and_its_lineage_holon_are_one_report() -> None:
 
   # The plain holon of the same report replaces all of it, the lineage too.
   replaced = store.add(plain)
-  assert replaced.replaced and len(store) == len(alone)
+  assert replaced.replaced and store.count() == alone.count()
   assert store.reports()[0].graphs == ("scene", "projection")
   assert format_result(store.query("ASK { <urn:entry:1> ?p ?o }")) == "false\n"
 
@@ -122,15 +122,33 @@ def test_removing_a_report_leaves_the_others_as_they_were() -> None:
   assert store.remove(_ACME) is True
   assert [report.iri for report in store.reports()] == [_BOLT]
   # What the other report also states stays in the merge; the rest is gone.
-  assert len(store) == len(alone)
+  assert store.count() == alone.count()
   assert _rows(store.query(_ELEMENT)) == 1
   assert _values(store.query(_FACTS)) == [600.0, 900.0, 1000.0]
   assert store.remove(_ACME) is False
   # Listing and then writing does not stall an in-memory store.
   for report in store.reports():
     assert store.remove(report.iri)
-  assert len(store) == 0 and store.reports() == []
+  assert store.count() == 0 and store.reports() == []
   assert _rows(store.query(_ELEMENT)) == 0
+
+
+def test_a_statement_stays_in_the_merge_while_any_report_states_it() -> None:
+  third = _other_model()
+  third = third.model_copy(
+    update={
+      "filing": third.filing.model_copy(update={"accession": "0000000000-24-000777"})
+    }
+  )
+  store = HolonStore()
+  added = [store.add(to_holon(m)) for m in (_model(), _other_model(), third)]
+  assert _rows(store.query(_ELEMENT)) == 1
+  # Two reports go, one after the other; the third still describes the element.
+  for report in added[:2]:
+    assert store.remove(report.iri)
+    assert _rows(store.query(_ELEMENT)) == 1
+  assert store.remove(added[2].iri)
+  assert _rows(store.query(_ELEMENT)) == 0 and store.count() == 0
 
 
 def test_a_store_on_disk_is_there_when_reopened(tmp_path) -> None:
@@ -140,12 +158,12 @@ def test_a_store_on_disk_is_there_when_reopened(tmp_path) -> None:
 
   store = HolonStore(path)
   add_files(store, [holon])
-  held = len(store)
+  held = store.count()
   store.flush()
   del store
 
   reopened = HolonStore(path)
-  assert len(reopened) == held > 0
+  assert reopened.count() == held > 0
   assert _values(reopened.query(_FACTS)) == [600.0, 900.0, 1000.0]
   with pytest.raises(ValueError, match="path"):
     HolonStore(read_only=True)
@@ -165,7 +183,7 @@ def test_what_is_not_one_holon_is_refused() -> None:
   named = {**acme, "@context": "https://context.invalid/terms"}
   with pytest.raises(HolonError, match="context"):
     store.add(json.dumps(named))
-  assert len(store) == 0 and store.reports() == []
+  assert store.count() == 0 and store.reports() == []
 
   # Quads outside the report's own graphs are left out, and counted.
   stray = {"@id": "urn:elsewhere", "@graph": [{"@id": "urn:a", "urn:p": "x"}]}
@@ -187,10 +205,10 @@ def test_what_is_not_one_holon_is_refused() -> None:
 def test_the_store_refuses_what_writes_or_reaches_out(query: str) -> None:
   store = HolonStore()
   store.add(to_holon(_model()))
-  before = len(store)
+  before = store.count()
   with pytest.raises(SparqlRefused):
     store.query(query)
-  assert len(store) == before > 0
+  assert store.count() == before > 0
 
 
 def test_a_query_that_is_not_valid_says_so() -> None:
@@ -264,7 +282,18 @@ def test_store_command_exit_codes(tmp_path, capsys) -> None:
   assert "not JSON" in capsys.readouterr().err
   assert main(["store", "add", store, str(tmp_path / "absent.holon.jsonld")]) == 2
   assert main(["store", "list", str(tmp_path / "absent.oxigraph")]) == 2
+  empty = tmp_path / "empty"
+  empty.mkdir()
+  assert main(["store", "list", str(empty)]) == 2
+  assert main(["query", "--store", str(empty), "--sparql", "ASK { ?s ?p ?o }"]) == 2
   capsys.readouterr()
+
+  # One bad file in a list: it is named, the files after it are still added.
+  bolt = tmp_path / "bolt.holon.jsonld"
+  bolt.write_text(to_holon(_other_model()), encoding="utf-8")
+  assert main(["store", "add", store, str(broken), str(bolt)]) == 2
+  result = capsys.readouterr()
+  assert f"error: {broken}: " in result.err and f"added     {_BOLT}" in result.out
 
   ask = "ASK { ?s ?p ?o }"
   absent = str(tmp_path / "absent.oxigraph")

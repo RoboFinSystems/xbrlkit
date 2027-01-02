@@ -52,8 +52,8 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Iterable
-from itertools import chain
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +104,7 @@ class HolonStore:
       self._store = ox.Store(str(path)) if path is not None else ox.Store()
     self.read_only = read_only
 
-  def __len__(self) -> int:
+  def count(self) -> int:
     """Statements in the merge of every report. Counting them is a scan."""
     count = self._store.query("SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }")
     return int(next(iter(count))["n"].value)

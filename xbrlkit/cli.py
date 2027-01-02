@@ -397,7 +397,8 @@ def _open_store(path: str) -> Any:
 
 def _cmd_store(args: argparse.Namespace) -> int:
   """``store add | list | remove | optimize``. Exit 1 for a report that is not in the
-  store, 2 for a file or a store that cannot be read."""
+  store, 2 for a file or a store that cannot be read. ``add`` loads every
+  file it can and exits 2 if any could not be added."""
   from .store import HolonStore
 
   try:
@@ -429,9 +430,17 @@ def _cmd_store(args: argparse.Namespace) -> int:
       return 1 if missing else 0
 
     store = HolonStore(args.store)
+    failed = 0
     try:
       for path in args.holon:
-        added = store.add_file(path)
+        try:
+          added = store.add_file(path)
+        except (OSError, ValueError) as exc:
+          # Say which file, and go on: one bad file in a long list is not a
+          # reason to leave the rest out.
+          print(f"error: {path}: {exc}", file=sys.stderr)
+          failed += 1
+          continue
         verb = "replaced" if added.replaced else "added"
         print(f"{verb:<9} {added.iri}  {added.quads:,} quads")
         if added.skipped:
@@ -441,7 +450,7 @@ def _cmd_store(args: argparse.Namespace) -> int:
           )
     finally:
       store.flush()
-    return 0
+    return 2 if failed else 0
   except (OSError, ValueError, ImportError) as exc:
     print(f"error: {exc}", file=sys.stderr)
     return 2
