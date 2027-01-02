@@ -377,6 +377,116 @@ caps nothing and writes no file. It follows the rules
 [report-components](https://github.com/RoboFinSystems/robosystems-report-components)
 uses on screen for balances, signs and sparse periods.
 
+## Querying holons: SPARQL, and the RDF store
+
+A holon is an RDF dataset, so it is queried in SPARQL as it stands. Two
+commands do it, and a query written for one runs unchanged on the other.
+
+```bash
+xbrlkit query --in report.holon.jsonld --sparql-file assets.rq            # in memory
+xbrlkit query --in a.holon.jsonld --in b.holon.jsonld --sparql '…'        # several, read together
+
+xbrlkit store add reports.oxigraph *.holon.jsonld                         # on disk (the rdf extra)
+xbrlkit store list reports.oxigraph
+xbrlkit query --store reports.oxigraph --sparql-file assets.rq
+xbrlkit store remove reports.oxigraph https://robosystems.ai/report/0000320193-24-000123
+xbrlkit store optimize reports.oxigraph                                   # once, after a large load
+```
+
+| | `--in` | `--store` |
+| --- | --- | --- |
+| Engine | rdflib, in memory | [Oxigraph](https://github.com/oxigraph/oxigraph), embedded: a directory, no server |
+| Suits | one report or a handful; a join across dozens gets slow | hundreds to thousands |
+| Needs | nothing more | `pip install "xbrlkit[rdf]"` |
+| From Python | `xbrlkit.query.load_holons`, `run_sparql`, `format_result` | `xbrlkit.store.HolonStore`: `add_file`, `remove`, `reports`, `query`, `count` |
+
+### What a query reads
+
+- **No `GRAPH` clause: every report, merged.** A statement that several graphs
+  make counts once. `GRAPH ?g { … }` reads one graph of one report at a time,
+  and `GRAPH <report#scene> { … }` names it.
+- **The query declares its own prefixes**, so it runs on any other SPARQL
+  engine as written.
+- **Read-only, and local.** An update, a `SERVICE` clause, and `FROM` or
+  `FROM NAMED` are refused before anything runs: exit code 2, and 1 for a
+  query that is not valid SPARQL. Nothing caps what a query costs, so give one
+  that could return a great deal a `LIMIT`.
+- **Output.** `--format table | csv | json` for a `SELECT`; the table prints
+  plain values, so use `csv` or `json` when a script reads the result. An `ASK`
+  prints `true` or `false`, and a `CONSTRUCT` or `DESCRIBE` prints Turtle.
+
+### How reports join
+
+Reports read together share the standard taxonomy's elements and nothing
+else. The entity, every period and every unit sit under the report's own IRI,
+and an element is shared only within one taxonomy year:
+`us-gaap/2024#Assets` and `us-gaap/2025#Assets` are two nodes with one
+`rs:internalId`. So a comparison across reports joins on a value both hold:
+
+- an element's `rs:internalId` (`"us-gaap:Assets"`),
+- a filer's `rs:internalId` on its `rs:Entity` (the CIK, for an SEC filing),
+- a period's dates (`xbrli:instant`, or `xbrli:startDate` and `xbrli:endDate`).
+
+### The store
+
+A report is its named graphs, which is what lets the store change one report
+and leave the rest alone:
+
+- **Adding a report that is already there replaces it**, every graph of it, so
+  a holon and its lineage holon are one report and a newer generation leaves
+  nothing of the older one behind.
+- **Removing a report** takes its graphs, and leaves every other report as it
+  was. Neither rebuilds the store.
+- **The store keeps the merge itself.** Every holon describes the elements it
+  uses, in both `#scene` and `#projection`, so the same statement sits in
+  thousands of graphs of a large store, and Oxigraph asked to read all graphs
+  together matches it once for each. So every statement is also held once in
+  the store's default graph, and a query with no `GRAPH` clause reads that.
+  Removing a report takes out of the merge only what no other report still
+  states.
+- **A statement whose object is not a valid IRI is left out**, as JSON-LD says
+  it should be; `--in` keeps it.
+- **An interrupted `store add`** can leave a report out of the store; adding
+  the same file again puts it right. `store add` names a file it could not
+  add, goes on to the rest, and exits 2.
+
+**Put the narrow part of a query first.** Oxigraph runs what it is given more
+literally than a SQL planner would. `?report rs:entity ?entity` also matches
+every fact of that entity, so pick the reports in a subquery before joining
+their facts:
+
+```sparql
+PREFIX rs:    <https://robosystems.ai/vocab/>
+PREFIX xbrli: <http://www.xbrl.org/2003/instance#>
+PREFIX skos:  <http://www.w3.org/2004/02/skos/core#>
+
+# Total assets at each report's own year end, largest first.
+SELECT ?name ?end ?value WHERE {
+  { SELECT ?entity ?end WHERE {
+      ?report a rs:Report ; rs:entity ?entity ; rs:periodEndDate ?end } }
+  ?entity skos:prefLabel ?name .
+  ?element rs:internalId "us-gaap:Assets" .
+  ?fact rs:entity ?entity ; rs:element ?element ;
+        rs:period ?period ; rs:numericValue ?value .
+  ?period xbrli:instant ?end .
+  FILTER NOT EXISTS { ?fact rs:dimension ?member }
+}
+ORDER BY DESC(?value) LIMIT 10
+```
+
+**What it costs**, measured on 1,194 annual reports (7.4 GB of holons) on a
+laptop:
+
+| | |
+| --- | --- |
+| Load | 16 minutes; 98.5 million quads in the report graphs, 72.6 million statements in the merge |
+| Disk | 21.5 GB after `store optimize`, about three times the holons |
+| The query above | 0.4 seconds |
+| Total assets for every report (`assets.rq` in the top-level README) | about a second |
+| A question that touches every fact, such as how many filers report each concept | tens of seconds |
+| Replace one report | about 3 seconds for a typical one, 25 for the largest |
+| Memory to add a report | in proportion to its file: roughly 300 MB for a typical 5 MB holon, 1.3 GB for a 35 MB one |
+
 ## Files
 
 | | |
@@ -385,6 +495,8 @@ uses on screen for balances, signs and sparse periods.
 | [`databook.py`](databook.py) | `databook_from_holon`, `to_databook` |
 | [`pivot.py`](pivot.py) | `pivot_sections`: a section as lines by periods, with its breakdowns |
 | [`workbook.py`](workbook.py) | `workbook_from_holon`, `to_workbook` |
+| [`../query.py`](../query.py) | SPARQL over holons in memory: `load_holons`, `run_sparql`, `check_sparql` |
+| [`../store.py`](../store.py) | `HolonStore`: many holons in one RDF store on disk |
 | [`shapes/scene.ttl`](shapes/scene.ttl), [`projection.ttl`](shapes/projection.ttl), [`boundary.ttl`](shapes/boundary.ttl), [`lineage.ttl`](shapes/lineage.ttl) | one shapes graph per named graph |
 | [`shapes/common.ttl`](shapes/common.ttl) | `rs:Element`, read into both `#scene` and `#projection` |
 | [`shapes/dataset.ttl`](shapes/dataset.ttl) | the graphs together |
