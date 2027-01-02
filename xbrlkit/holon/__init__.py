@@ -25,7 +25,7 @@ from typing import Any
 from rdflib import RDF, Dataset, Graph, Namespace, URIRef
 
 from ..check import CheckResult, check_report
-from ..deserialize.holon import HolonError, from_holon_json
+from ..deserialize.holon import HolonError, from_holon_json, require_inline_context
 from ..namespaces import HOLON_VOCAB
 
 # The graphs the format names. Only #scene is always there: a report with no
@@ -209,8 +209,10 @@ def read_graphs(
 
   A graph the format does not name is left out and, when ``problems`` is
   given, noted there. Raises :class:`~xbrlkit.deserialize.holon.HolonError`
-  when the text holds no graph of a holon at all.
+  when the text holds no graph of a holon at all, or uses a context it does
+  not carry.
   """
+  require_inline_context(text)
   dataset = Dataset()
   try:
     dataset.parse(data=text, format="json-ld")

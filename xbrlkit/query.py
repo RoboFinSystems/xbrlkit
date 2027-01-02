@@ -22,6 +22,7 @@ from pathlib import Path
 
 from rdflib import Dataset, Graph
 
+from .deserialize.holon import require_inline_context
 from .namespaces import HOLON_VOCAB
 
 _CONSOLIDATED_FACTS = (
@@ -62,7 +63,12 @@ class FactRow:
 
 
 def parse_holon(text: str) -> Graph:
-  """Parse dataset-form holon JSON-LD into one queryable graph (graphs unioned)."""
+  """Parse dataset-form holon JSON-LD into one queryable graph (graphs unioned).
+
+  Raises :class:`~xbrlkit.deserialize.holon.HolonError` for a holon that uses a
+  context it does not carry.
+  """
+  require_inline_context(text)
   ds = Dataset()
   ds.parse(data=text, format="json-ld")
   g = Graph()
