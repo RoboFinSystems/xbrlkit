@@ -501,3 +501,17 @@ def test_cypher_cells_are_plain_text_and_the_row_cap_is_at_least_one(
   assert capsys.readouterr().out.splitlines() == ["d", "false", "true"]
   assert main(["query", "--store", lpg, "--cypher", flags, "--max-rows", "0"]) == 2
   assert "--max-rows" in capsys.readouterr().err
+
+
+def test_a_closed_store_lets_go_of_its_directory(tmp_path) -> None:
+  import shutil
+
+  path = tmp_path / "reports.oxigraph"
+  store = HolonStore(path)
+  store.add(to_holon(_model()))
+  store.flush()
+  store.close()
+  store.close()  # twice is fine
+  # On Windows this fails while anything still holds the store's files open.
+  shutil.rmtree(path)
+  assert not path.exists()

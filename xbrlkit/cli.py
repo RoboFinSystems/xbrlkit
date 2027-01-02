@@ -536,7 +536,11 @@ def _cmd_store(args: argparse.Namespace) -> int:
     if args.store_command == "optimize":
       if not existing:
         raise FileNotFoundError(f"no RDF store at {args.store}")
-      HolonStore(args.store).optimize()
+      store = HolonStore(args.store)
+      try:
+        store.optimize()
+      finally:
+        store.close()
       return 0
 
     if args.store_command == "remove":
@@ -551,6 +555,7 @@ def _cmd_store(args: argparse.Namespace) -> int:
           print(f"error: no report {iri} in the store", file=sys.stderr)
           missing += 1
       store.flush()
+      store.close()
       return 1 if missing else 0
 
     store = HolonStore(args.store)
@@ -574,6 +579,7 @@ def _cmd_store(args: argparse.Namespace) -> int:
           )
     finally:
       store.flush()
+      store.close()
     return 2 if failed else 0
   except (OSError, ValueError, ImportError) as exc:
     print(f"error: {exc}", file=sys.stderr)

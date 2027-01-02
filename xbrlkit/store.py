@@ -197,6 +197,15 @@ class HolonStore:
     except SyntaxError as exc:
       raise SparqlError(f"Not a valid SPARQL query: {exc}") from None
 
+  def close(self) -> None:
+    """Let go of the store, so its directory can be moved or removed.
+
+    Oxigraph holds its files open for as long as the store object lives, and
+    Windows will not move or delete an open file. A closed store answers
+    nothing more.
+    """
+    self.__dict__.pop("_store", None)
+
   def optimize(self) -> None:
     """Compact the store on disk. Worth it once, after many reports are added."""
     self._store.optimize()
@@ -351,16 +360,20 @@ def build_store(path: str | Path, holons: Iterable[str | Path]) -> BuiltStore:
 def _write(kind: str, building: Path, path: Path, files: list[Path]) -> BuiltStore:
   if kind == "rdf":
     store = HolonStore(building)
-    quads = 0
-    for file in files:
-      try:
-        quads += store.add(_holon_text(file)).quads
-      except HolonError as exc:
-        raise ValueError(f"{file}: {exc}") from exc
-    reports = len(store.reports())
-    store.flush()
-    store.optimize()
-    del store
+    try:
+      quads = 0
+      for file in files:
+        try:
+          quads += store.add(_holon_text(file)).quads
+        except HolonError as exc:
+          raise ValueError(f"{file}: {exc}") from exc
+      reports = len(store.reports())
+      store.flush()
+      store.optimize()
+    finally:
+      # Closed before the caller moves or removes the directory, on success
+      # and on failure alike.
+      store.close()
     return BuiltStore("rdf", path, reports, {"Report": reports, "quads": quads})
 
   from .deserialize.holon import from_holon_json
