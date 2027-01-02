@@ -49,8 +49,7 @@ should be; rdflib keeps it as a path on the machine that read the file.
 
 from __future__ import annotations
 
-import csv
-import io
+import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import chain
@@ -58,7 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from .deserialize.holon import HolonError, require_inline_context
-from .query import RESULT_FORMATS, SparqlError, check_sparql
+from .query import RESULT_FORMATS, SparqlError, check_sparql, format_rows
 
 # The graphs a holon may write under its report IRI (xbrlkit.holon.GRAPHS,
 # repeated here so opening a store does not import the SHACL stack).
@@ -263,26 +262,145 @@ def format_result(result: Any, fmt: str = "table") -> str:
     return ("true" if result else "false") + "\n"
   header = [variable.value for variable in result.variables]
   rows = [
-    [
-      "" if term is None else term.value
-      for term in (row[i] for i in range(len(header)))
-    ]
+    ["" if row[i] is None else row[i].value for i in range(len(header))]
     for row in result
   ]
-  if fmt == "csv":
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(header)
-    writer.writerows(rows)
-    return out.getvalue()
-  widths = [len(name) for name in header]
-  for row in rows:
-    widths = [max(width, len(cell)) for width, cell in zip(widths, row, strict=True)]
-  lines = [
-    "  ".join(cell.ljust(width) for cell, width in zip(line, widths, strict=True))
-    for line in [header, ["-" * width for width in widths], *rows]
-  ]
-  return "\n".join(line.rstrip() for line in lines) + "\n"
+  return format_rows(header, rows, fmt)
+
+
+# What a store is, by the name it is given when it is built.
+STORE_SUFFIXES = {
+  ".oxigraph": "rdf",
+  ".lbdb": "lpg",
+  ".lbug": "lpg",
+  ".icebug": "icebug",
+}
+
+
+@dataclass(frozen=True)
+class BuiltStore:
+  """What :func:`build_store` wrote."""
+
+  kind: str
+  path: Path
+  reports: int
+  counts: dict[str, int]
+
+
+def store_kind(path: str | Path) -> str:
+  """What is at ``path``: ``"rdf"`` (an Oxigraph store), ``"lpg"`` (a
+  LadybugDB database) or ``"icebug"`` (an icebug-disk tree).
+
+  Read from what is there, not from its name. Raises
+  :class:`FileNotFoundError` when nothing at ``path`` is a store.
+  """
+  path = Path(path)
+  if path.is_file():
+    return "lpg"
+  if path.is_dir():
+    if (path / "schema.cypher").is_file():
+      return "icebug"
+    if (path / "CURRENT").is_file():
+      return "rdf"
+  raise FileNotFoundError(f"no store at {path}")
+
+
+def kind_by_name(path: str | Path) -> str:
+  """The kind of store a new ``path`` names, by its suffix."""
+  kind = STORE_SUFFIXES.get(Path(path).suffix.lower())
+  if kind is None:
+    raise ValueError(
+      f"{path}: name the store for what it is: .oxigraph (RDF, queried in "
+      "SPARQL), .lbdb (a property graph, queried in Cypher) or .icebug"
+    )
+  return kind
+
+
+def build_store(path: str | Path, holons: Iterable[str | Path]) -> BuiltStore:
+  """Build one graph from several holons, replacing what is at ``path``.
+
+  The suffix picks the kind (:data:`STORE_SUFFIXES`). An RDF store is built
+  beside ``path`` and swapped in when every file has loaded, so a file that
+  fails leaves the old store as it was. A property graph is stacked in memory
+  and written once: what the reports share (the entity, periods, units,
+  labels) is stored once, and every fact stays on its own report.
+
+  Raises :class:`ValueError` naming the file that could not be read, or for
+  reports that do not stack, and :class:`ImportError` naming the extra a kind
+  needs.
+  """
+  path = Path(path)
+  kind = kind_by_name(path)
+  files = [Path(holon) for holon in holons]
+  if not files:
+    raise ValueError("no holon to build the store from")
+  if kind == "rdf":
+    return _build_rdf(path, files)
+
+  try:
+    from .deserialize.holon import from_holon_json
+    from .serialize import build_lbug, merge_graph_tables, to_graph_tables, write_icebug
+
+    parts = []
+    for file in files:
+      try:
+        parts.append(to_graph_tables(from_holon_json(_holon_text(file))))
+      except HolonError as exc:
+        raise ValueError(f"{file}: {exc}") from exc
+    try:
+      tables = merge_graph_tables(parts)
+    except ValueError as exc:
+      raise ValueError(
+        f"these reports do not stack as one property graph: {exc}"
+      ) from exc
+    if kind == "icebug":
+      write_icebug(tables, path)
+    else:
+      build_lbug(tables, path)
+  except ImportError as exc:
+    extra = "icebug" if kind == "icebug" else "lpg"
+    raise ImportError(
+      f'A property graph needs the {extra} extra: pip install "xbrlkit[{extra}]"'
+    ) from exc
+  counts = tables.counts()
+  return BuiltStore(kind, path, counts.get("Report", 0), counts)
+
+
+def _build_rdf(path: Path, files: list[Path]) -> BuiltStore:
+  if path.exists():
+    empty = path.is_dir() and not any(path.iterdir())
+    if not empty and not (path.is_dir() and (path / "CURRENT").is_file()):
+      raise ValueError(f"{path} exists and is not an RDF store; it is left as it is")
+  building = path.with_name(path.name + ".building")
+  if building.exists():
+    shutil.rmtree(building)
+  store = HolonStore(building)
+  try:
+    quads = 0
+    for file in files:
+      try:
+        quads += store.add(_holon_text(file)).quads
+      except HolonError as exc:
+        raise ValueError(f"{file}: {exc}") from exc
+    reports = len(store.reports())
+    store.flush()
+    store.optimize()
+  except BaseException:
+    del store
+    shutil.rmtree(building, ignore_errors=True)
+    raise
+  del store
+  if path.exists():
+    shutil.rmtree(path)
+  building.rename(path)
+  return BuiltStore("rdf", path, reports, {"Report": reports, "quads": quads})
+
+
+def _holon_text(file: Path) -> str:
+  try:
+    return file.read_text(encoding="utf-8")
+  except OSError as exc:
+    raise ValueError(f"{file}: {exc.strerror or exc}") from exc
 
 
 def _report_graph(name: Any, ox: Any) -> tuple[str | None, str]:

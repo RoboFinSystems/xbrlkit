@@ -606,10 +606,16 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
   units, labels, references — arrives with the same id and is kept once, while
   report-scoped rows (the report, its facts, dimensions and structures) stay
   apart. An edge is kept once per identical row. A node id that arrives twice
-  with different properties is an error rather than a silent pick, with two
+  with different properties is an error rather than a silent pick, with these
   exceptions. An entity is described as of the newest filing in the stack: its
   filer category, name or exchange can change between filings, and each
-  filing's own value stays in its ``dei`` facts. And an element's dimensional
+  filing's own value stays in its ``dei`` facts. Three things follow the
+  newest filing the same way. A unit's ``measure`` and an element's
+  ``item_type`` are spelled as it spells them, when the spelling is all that
+  differs (``xbrli:shares`` one year and ``i:shares`` the next; a type named in
+  full or by its local name). And an association's ``root``: an arc that two
+  years share is one node, and whether its parent heads the network is each
+  filing's own, so the stack says what the newest one does. Last, an element's dimensional
   role (hypercube, axis, domain member), which a model read back from Tavi
   infers from how its own filing uses the concept, is kept if any filing shows
   it.
@@ -632,14 +638,32 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
         if _same_row(kept, row):
           continue
         differing = sorted(k for k in row if not _same_value(row[k], kept.get(k)))
-        if spec.name == "Entity":
+        as_of_newest = (
+          spec.name == "Entity"
+          or (spec.name == "Association" and differing == ["root"])
+          or (
+            spec.name == "Unit"
+            and differing == ["measure"]
+            and _local_names(row["measure"]) == _local_names(kept["measure"])
+          )
+        )
+        if as_of_newest:
           if rank > kept_rank:
             rows[at] = row
             seen[key] = (at, rank)
           continue
-        if spec.name == "Element" and set(differing) <= _ELEMENT_ROLE_FLAGS:
-          rows[at] = {**kept, **{k: bool(kept[k] or row[k]) for k in differing}}
-          continue
+        if spec.name == "Element":
+          flags = set(differing) & _ELEMENT_ROLE_FLAGS
+          rest = set(differing) - flags
+          respelled = rest == {"item_type"} and _local_names(
+            row["item_type"]
+          ) == _local_names(kept["item_type"])
+          if not rest or respelled:
+            newest = row if respelled and rank > kept_rank else kept
+            rows[at] = {**newest, **{k: bool(kept[k] or row[k]) for k in flags}}
+            if newest is row:
+              seen[key] = (at, rank)
+            continue
         raise ValueError(
           f"{spec.name} {key} arrives twice with different {', '.join(differing)}"
         )
@@ -652,6 +676,14 @@ def merge_graph_tables(parts: Iterable[GraphTables]) -> GraphTables:
           edges.add(edge)
           merged.relationships[spec.name].append(row)
   return merged
+
+
+def _local_names(name: Any) -> list[str]:
+  """A name without what it was qualified by: ``i:shares`` and ``xbrli:shares``
+  are one unit, written with whichever prefix the filing bound, and a type is
+  the same type named in full (``…#textBlockItemType``) or by its local name."""
+  text = str(name or "").rpartition("#")[2]
+  return [part.rpartition(":")[2] for part in text.split("/")]
 
 
 def _newest_report(part: GraphTables) -> tuple[str, str]:

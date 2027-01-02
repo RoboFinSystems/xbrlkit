@@ -173,13 +173,34 @@ container is written. The ids are content-addressed, so what two filings share �
 the entity, periods, units, labels, references — arrives with the same id and is
 kept once, while the report and its facts, dimensions and structures stay apart;
 a node id that arrives twice with different properties is an error, never a
-silent pick. Two exceptions. An entity is described as of the newest filing in
-the stack: a filer's category, name or exchange can change between filings, and
-each filing's own value stays in its `dei` facts. And an element's dimensional
-role (hypercube, axis, domain member): a model read back from Tavi marks it only
-where its own filing uses the concept that way, so two filings can disagree, and
-the role any filing shows is kept. A container cannot be appended to instead: a tree's rows are
-positional, and `COPY` into an existing `.lbdb` stops at the first shared id.
+silent pick. The exceptions:
+
+- **An entity is described as of the newest filing in the stack.** A filer's
+  category, name or exchange can change between filings, and each filing's own
+  value stays in its `dei` facts.
+- **A spelling follows the newest filing too**, when the spelling is all that
+  differs: a unit's `measure` (`xbrli:shares` one year, `i:shares` the next,
+  for one unit URI) and an element's `item_type` (a type named in full or by
+  its local name).
+- **So does an association's `root`.** An arc two years share is one node, and
+  whether its parent heads the network is each filing's own.
+- **An element's dimensional role** (hypercube, axis, domain member) is kept
+  if any filing shows it: a model read back from Tavi marks it only where its
+  own filing uses the concept that way.
+
+What is still refused is a difference in substance. The commonest in practice
+is a calculation arc whose `weight` changed between two years of one filer:
+the two arcs have one id, and a stack cannot say both.
+
+A container cannot be appended to instead: a tree's rows are positional, and
+`COPY` into an existing `.lbdb` stops at the first shared id. So a stack is
+built whole, from Python or from the command line:
+
+```bash
+xbrlkit store build mmm-stack.lbdb fy2024.holon.jsonld fy2025.holon.jsonld
+xbrlkit store list mmm-stack.lbdb
+xbrlkit query --store mmm-stack.lbdb --cypher "MATCH (r:Report) RETURN r.uri, r.form"
+```
 
 ```python
 from xbrlkit.serialize import merge_graph_tables
@@ -197,7 +218,9 @@ reading a period alone.
 
 `xbrlkit.cypher.run_cypher` runs one read-only query over either container, in a
 worker process with a time limit, and refuses untyped relationship patterns on
-a tree (#1066 above).
+a tree (#1066 above). `xbrlkit query --store <graph> --cypher '…'` is the same
+call from the command line: 60 seconds, and 200 rows printed unless
+`--max-rows` says otherwise.
 
 The worker is spawned, and a spawned worker imports the calling script again, so
 call it from a script under the `__main__` guard:

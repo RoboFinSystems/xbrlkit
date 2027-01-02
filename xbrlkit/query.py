@@ -260,6 +260,14 @@ def format_result(result: Result, fmt: str = "table") -> str:
     return ("true" if result.askAnswer else "false") + "\n"
   header = [str(v) for v in result.vars or []]
   rows = [["" if term is None else str(term) for term in row] for row in result]
+  return format_rows(header, rows, fmt)
+
+
+def format_rows(header: list[str], rows: list[list[str]], fmt: str = "table") -> str:
+  """Rows of plain text as a ``table`` (aligned columns) or ``csv``.
+
+  The one layout every query command prints, whichever engine answered.
+  """
   if fmt == "csv":
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")

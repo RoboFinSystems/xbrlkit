@@ -73,6 +73,11 @@ pdf = [
 mcp = [
     "mcp>=2.1",
 ]
+# Everything above. It names the extras, not their packages, so it cannot
+# fall behind one of them.
+all = [
+    "xbrlkit[lpg,icebug,rdf,xlsx,pdf,mcp]",
+]
 dev = [
     "basedpyright>=1.21",
     "ruff==0.17.8",

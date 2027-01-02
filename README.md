@@ -18,7 +18,7 @@ It is a command line, a Python library and a local MCP server. Reports render in
 | Ask questions of a filing from an MCP client | `uvx --from "xbrlkit[mcp]@latest" xbrlkit serve` |
 | Save a filing as one portable file | `xbrlkit fetch --ticker NVDA` |
 | Turn that file into Markdown or Excel | `xbrlkit databook <file>` · `xbrlkit workbook <file>` |
-| Query one report or a thousand in SPARQL | `xbrlkit query --sparql …` · `xbrlkit store add …` |
+| Query one report or a thousand, in SPARQL or Cypher | `xbrlkit query …` · `xbrlkit store build …` |
 | Build a report from your own numbers, and check it | `build_report` · `ReportDraft` · `check_report` |
 
 ## Quick Start
@@ -37,9 +37,10 @@ xbrlkit view NVDA        # the latest 10-K, rendered in your browser
 | `xbrlkit[rdf]` | Many holons in one RDF store on disk, and SPARQL over it |
 | `xbrlkit[icebug]` | The same graph as an icebug-disk tree (experimental) |
 | `xbrlkit[xlsx]` | A holon as an Excel workbook |
+| `xbrlkit[pdf]` | The box around a value on a PDF page |
+| `xbrlkit[all]` | All of the above |
 
-Combine them for the server: `xbrlkit[mcp,lpg,xlsx]` adds the graph tools and
-the workbook export.
+`xbrlkit[all]` gives the server its graph tools and the workbook export too.
 
 ### SEC User-Agent
 
@@ -187,8 +188,8 @@ and the holon itself in
 
 ### Query reports with SPARQL
 
-A holon is RDF, so `xbrlkit query` runs any read-only SPARQL query over it:
-one report, several, or a store of thousands.
+A holon is RDF, so `xbrlkit query` runs any read-only SPARQL query over it, in
+memory, with nothing more installed.
 
 ```sparql
 # assets.rq
@@ -208,30 +209,54 @@ ORDER BY DESC(?end)
 ```
 
 ```bash
-# One report, in memory. Repeat --in to read several together.
 xbrlkit query --in output/0000320193-23-000106.holon.jsonld --sparql-file assets.rq
 # end         value
 # ----------  ------------
 # 2023-09-30  352583000000
 # 2022-09-24  352755000000
-
-# Past a handful, keep them in a store on disk (the rdf extra) and ask it the same query.
-xbrlkit store add reports.oxigraph output/*.holon.jsonld
-xbrlkit query --store reports.oxigraph --sparql-file assets.rq
 ```
 
+- **One report or several**: repeat `--in` and the query reads them merged; `GRAPH` narrows it to one report's graph
 - **Read-only, and on this machine**: an update, a `SERVICE` clause, and `FROM` or `FROM NAMED` are refused before anything runs
-- **The same answer either way**: `--in` reads the files with rdflib, `--store` reads an embedded [Oxigraph](https://github.com/oxigraph/oxigraph) store (a directory, no server), and a query written for one runs unchanged on the other
-- **Every report, or one**: a query with no `GRAPH` clause reads the reports merged; `GRAPH` narrows it to one report's graph
-- **A report at a time**: `store add` replaces a report already in the store, and `store remove` leaves the others as they were (`store list`, `store optimize`)
 - **Output**: `--format table | csv | json` for the rows, Turtle for a `CONSTRUCT`; `--sparql '…'` takes the query inline
-- **How far it goes**: rdflib suits a handful of reports; the store held 1,194 annual reports (21.5 GB on disk) and answered the query above across all of them in about a second
+- **How far it goes**: rdflib does the work, which suits a handful of reports; past that, build a store
 
-How reports join, how to write a query the store runs quickly, and what it
-costs are in
-[`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md#querying-holons-sparql-and-the-rdf-store).
-From Python it is `xbrlkit.query.load_holons` and `run_sparql`, or
-`xbrlkit.store.HolonStore`.
+### Keep many reports in one graph
+
+`xbrlkit store build` writes several holons as one graph on disk. The name
+picks the kind, and `xbrlkit query --store` asks it in that kind's language.
+
+```bash
+xbrlkit store build reports.oxigraph output/*.holon.jsonld   # RDF (the rdf extra)
+xbrlkit store build reports.lbdb     output/*.holon.jsonld   # a property graph (the lpg extra)
+
+xbrlkit query --store reports.oxigraph --sparql-file assets.rq
+xbrlkit query --store reports.lbdb --cypher "
+  MATCH (f:Fact {has_dimensions: false})-[:FACT_HAS_ELEMENT]->(e:Element {qname: 'us-gaap:Assets'}),
+        (f)-[:FACT_HAS_PERIOD]->(p:Period)
+  RETURN DISTINCT p.end_date AS period_end, f.numeric_value AS value
+  ORDER BY period_end DESC"
+
+xbrlkit store list reports.lbdb          # the reports in a store of either kind
+```
+
+| | `.oxigraph`, an RDF store | `.lbdb`, a property graph |
+| --- | --- | --- |
+| Asked in | SPARQL: a query written for `--in` runs unchanged, with the same answer | Cypher, read-only: stopped after 60 seconds, 200 rows unless `--max-rows` |
+| What reports share | The standard taxonomy's elements, so a comparison joins on a value both hold | The entity, periods, units and labels, one node each, so a company's years join on their own |
+| Changing one report | `store add` replaces it and `store remove` drops it; the rest stay as they were | Built whole: run `store build` again |
+| The engine | [Oxigraph](https://github.com/oxigraph/oxigraph), embedded: a directory, no server | [LadybugDB](https://github.com/LadybugDB/ladybug), embedded: one file (`.icebug` writes the experimental tree) |
+| Its shape | The holon's own graphs, in [`holon/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/holon/README.md#querying-holons-sparql-and-the-rdf-store) | The tables of the RoboSystems `sec` graph, in [`serialize/`](https://github.com/RoboFinSystems/xbrlkit/blob/main/xbrlkit/serialize/README.md#the-property-graph) |
+
+An RDF store held 1,194 annual reports (21.5 GB on disk) and answered
+`assets.rq` across all of them in about a second. A property graph is stacked
+in memory before it is written, which suits a company's years or a set of
+peers; two reports that disagree on a shared fact of structure, such as a
+calculation weight, do not stack, and the build says which.
+
+From Python it is `xbrlkit.query` (`load_holons`, `run_sparql`),
+`xbrlkit.store` (`HolonStore`, `build_store`) and `xbrlkit.cypher`
+(`run_cypher`).
 
 ### NSE financial results filings
 

@@ -961,6 +961,73 @@ class TestMerge:
     with pytest.raises(ValueError, match="Unit .* different measure"):
       merge_graph_tables([one, two])
 
+  def test_a_unit_spelled_with_another_prefix_is_the_same_unit(self, model):
+    """One filer can bind ``xbrli`` as ``i`` the next year: the unit's id is its
+    URI, so only the spelling differs, and the newest filing's is kept."""
+    older = to_graph_tables(model)
+    later = model.model_copy(
+      update={
+        "filing": model.filing.model_copy(
+          update={
+            "accession": "0000066740-26-000009",
+            "report_uri": NEXT_REPORT_URI,
+            "filing_date": date(2026, 2, 4),
+          }
+        )
+      }
+    )
+    newer = to_graph_tables(later)
+    unit = newer.nodes["Unit"][0]
+    prefix, _, local = unit["measure"].partition(":")
+    newer.nodes["Unit"][0] = {**unit, "measure": f"other{prefix}:{local}"}
+    for parts in ([older, newer], [newer, older]):
+      merged = merge_graph_tables(parts)
+      kept = [r for r in merged.nodes["Unit"] if r["identifier"] == unit["identifier"]]
+      assert len(kept) == 1 and kept[0]["measure"] == f"other{prefix}:{local}"
+
+  def test_an_arc_two_years_share_takes_its_root_from_the_newest(self, model):
+    older, newer = to_graph_tables(model), to_graph_tables(self._later(model))
+    arc = newer.nodes["Association"][0]
+    newer.nodes["Association"][0] = {**arc, "root": not arc["root"]}
+    for parts in ([older, newer], [newer, older]):
+      merged = merge_graph_tables(parts)
+      kept = [
+        r for r in merged.nodes["Association"] if r["identifier"] == arc["identifier"]
+      ]
+      assert len(kept) == 1 and kept[0]["root"] is (not arc["root"])
+    # Any other difference on an arc is still two meanings for one id.
+    newer.nodes["Association"][0] = {**arc, "order_value": 99.0}
+    with pytest.raises(ValueError, match="Association .* different order_value"):
+      merge_graph_tables([older, newer])
+
+  def test_a_type_named_in_full_or_by_its_local_name_is_one_type(self, model):
+    older, newer = to_graph_tables(model), to_graph_tables(self._later(model))
+    row = next(r for r in newer.nodes["Element"] if r["item_type"])
+    full = (
+      f"http://www.xbrl.org/dtr/type/2022-03-31#{row['item_type'].rpartition('#')[2]}"
+    )
+    row["item_type"] = full
+    for parts in ([older, newer], [newer, older]):
+      merged = merge_graph_tables(parts)
+      kept = [
+        r for r in merged.nodes["Element"] if r["identifier"] == row["identifier"]
+      ]
+      assert len(kept) == 1 and kept[0]["item_type"] == full
+
+  @staticmethod
+  def _later(model):
+    return model.model_copy(
+      update={
+        "filing": model.filing.model_copy(
+          update={
+            "accession": "0000066740-26-000009",
+            "report_uri": NEXT_REPORT_URI,
+            "filing_date": date(2026, 2, 4),
+          }
+        )
+      }
+    )
+
   def test_an_entity_is_described_as_of_the_newest_filing(self, model):
     """A filer's category, name or exchange can change between filings; the
     stack keeps the newest filing's description whatever the stacking order,

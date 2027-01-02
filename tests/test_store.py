@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("pyoxigraph")
 
+from tests.conftest import ladybug_or_skip  # noqa: E402
 from tests.test_query import _model, _other_model  # noqa: E402
 from xbrlkit.cli import main  # noqa: E402
 from xbrlkit.deserialize.holon import HolonError  # noqa: E402
@@ -306,3 +307,140 @@ def test_store_command_exit_codes(tmp_path, capsys) -> None:
   capsys.readouterr()
   assert main(["query", "--store", store, "--sparql", ask]) == 0
   assert capsys.readouterr().out == "true\n"
+
+
+# --- one graph of several reports, of either kind ------------------------------
+
+_CYPHER_FACTS = "MATCH (f:Fact) RETURN f.numeric_value AS v ORDER BY v"
+
+
+def _two_holons(tmp_path) -> list[str]:
+  acme = tmp_path / "acme.holon.jsonld"
+  bolt = tmp_path / "bolt.holon.jsonld"
+  acme.write_text(to_holon(_model()), encoding="utf-8")
+  bolt.write_text(to_holon(_other_model()), encoding="utf-8")
+  return [str(acme), str(bolt)]
+
+
+def test_store_build_writes_either_kind_and_each_answers_in_its_language(
+  tmp_path, capsys
+) -> None:
+  ladybug_or_skip()
+  holons = _two_holons(tmp_path)
+  rdf, lpg = str(tmp_path / "reports.oxigraph"), str(tmp_path / "reports.lbdb")
+  for store in (rdf, lpg):
+    assert main(["store", "build", store, *holons]) == 0
+    assert "2 reports" in capsys.readouterr().out
+    assert main(["store", "list", store]) == 0
+    listed = capsys.readouterr()
+    assert "2 reports" in listed.err and "0000000000-24-000099" in listed.out
+
+  # The same six facts, asked for in SPARQL of one and Cypher of the other.
+  assert main(["query", "--store", rdf, "--sparql", _FACTS, "--format", "csv"]) == 0
+  sparql = [float(v) for v in capsys.readouterr().out.split()[1:]]
+  assert (
+    main(["query", "--store", lpg, "--cypher", _CYPHER_FACTS, "--format", "csv"]) == 0
+  )
+  cypher = [float(v) for v in capsys.readouterr().out.split()[1:]]
+  assert sparql == cypher == [600.0, 600.0, 900.0, 900.0, 1000.0, 1000.0]
+
+  assert (
+    main(["query", "--store", lpg, "--cypher", _CYPHER_FACTS, "--format", "json"]) == 0
+  )
+  answer = json.loads(capsys.readouterr().out)
+  assert answer["columns"] == ["v"] and answer["row_count"] == 6
+  assert (
+    main(["query", "--store", lpg, "--cypher", _CYPHER_FACTS, "--max-rows", "2"]) == 0
+  )
+  capped = capsys.readouterr()
+  assert (
+    capped.out.splitlines()[2:] == ["600.0", "600.0"] and "2 of 6 rows" in capped.err
+  )
+
+  # Building again replaces what was there.
+  assert main(["store", "build", rdf, holons[0]]) == 0
+  assert main(["store", "build", lpg, holons[0]]) == 0
+  capsys.readouterr()
+  for store in (rdf, lpg):
+    assert main(["store", "list", store]) == 0
+    assert "1 reports" in capsys.readouterr().err
+
+
+def test_each_kind_of_store_takes_its_own_language_and_verbs(tmp_path, capsys) -> None:
+  ladybug_or_skip()
+  holons = _two_holons(tmp_path)
+  rdf, lpg = str(tmp_path / "reports.oxigraph"), str(tmp_path / "reports.lbdb")
+  assert main(["store", "build", rdf, *holons]) == 0
+  assert main(["store", "build", lpg, *holons]) == 0
+  capsys.readouterr()
+
+  ask, match = "ASK { ?s ?p ?o }", "MATCH (r:Report) RETURN count(r) AS n"
+  assert main(["query", "--store", lpg, "--sparql", ask]) == 2
+  assert "--cypher" in capsys.readouterr().err
+  assert main(["query", "--store", rdf, "--cypher", match]) == 2
+  assert "--sparql" in capsys.readouterr().err
+  assert main(["query", "--in", holons[0], "--cypher", match]) == 2
+  assert main(["query", "--store", lpg, "--cypher", match, "--sparql", ask]) == 2
+  assert (
+    main(["query", "--store", lpg, "--cypher", match, "--cypher-file", "q.cyp"]) == 2
+  )
+  assert main(["query", "--store", lpg, "--cypher", match, "--element", "x:Y"]) == 2
+  assert (
+    main(["query", "--store", str(tmp_path / "absent.lbdb"), "--cypher", match]) == 2
+  )
+  capsys.readouterr()
+  # A write is refused (2); a query the engine rejects is an error (1).
+  assert (
+    main(["query", "--store", lpg, "--cypher", "MATCH (f:Fact) DETACH DELETE f"]) == 2
+  )
+  assert "read-only" in capsys.readouterr().err
+  assert main(["query", "--store", lpg, "--cypher", "MATCH (f:Nope) RETURN f"]) == 1
+  capsys.readouterr()
+
+  # A property graph shares its nodes between reports, so it is built whole.
+  for verb in (["add", lpg, holons[0]], ["remove", lpg, _ACME], ["optimize", lpg]):
+    assert main(["store", *verb]) == 2
+    assert "built whole" in capsys.readouterr().err
+  assert main(["store", "add", str(tmp_path / "new.lbdb"), holons[0]]) == 2
+  assert not (tmp_path / "new.lbdb").exists()
+  capsys.readouterr()
+
+
+def test_a_store_build_that_fails_leaves_what_was_there(tmp_path, capsys) -> None:
+  holons = _two_holons(tmp_path)
+  rdf = tmp_path / "reports.oxigraph"
+  assert main(["store", "build", str(rdf), *holons]) == 0
+  broken = tmp_path / "broken.holon.jsonld"
+  broken.write_text("not json at all", encoding="utf-8")
+  capsys.readouterr()
+
+  assert main(["store", "build", str(rdf), holons[0], str(broken)]) == 2
+  assert f"{broken}: " in capsys.readouterr().err
+  assert main(["store", "list", str(rdf)]) == 0
+  assert "2 reports" in capsys.readouterr().err
+  assert not (tmp_path / "reports.oxigraph.building").exists()
+
+  # The name says what the store is, and a folder that is not a store stays.
+  assert main(["store", "build", str(tmp_path / "reports.graph"), *holons]) == 2
+  assert ".oxigraph" in capsys.readouterr().err
+  mine = tmp_path / "mine.oxigraph"
+  mine.mkdir()
+  (mine / "notes.txt").write_text("keep", encoding="utf-8")
+  assert main(["store", "build", str(mine), *holons]) == 2
+  assert (mine / "notes.txt").read_text(encoding="utf-8") == "keep"
+  assert (
+    main(["store", "build", str(tmp_path / "absent.lbdb"), "absent.holon.jsonld"]) == 2
+  )
+
+
+def test_the_all_extra_names_every_other_extra() -> None:
+  import tomllib
+  from pathlib import Path
+
+  project = tomllib.loads(
+    (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+  )["project"]
+  extras = project["optional-dependencies"]
+  (everything,) = extras["all"]
+  named = set(everything.removeprefix("xbrlkit[").removesuffix("]").split(","))
+  assert named == set(extras) - {"all", "dev"}
