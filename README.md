@@ -122,9 +122,10 @@ Then load a filing from the chat (*"load NVDA's latest 10-K"*) and ask:
 - **Filings worth reading**: EDGAR full-text search, where every hit carries the id that loads it
 - **An export**: the filing as any format below, or opened in the browser
 - **Several filings at once** (the `lpg` extra): a company's years or its peers as one graph, with read-only Cypher over it
+- **The same as a triplestore** (the `rdf` extra): the filings you name as one RDF store, with read-only SPARQL over it
 
-Every answer is read from the filing in memory. The one graph it can query is
-one you asked it to write.
+Every answer is read from the filing in memory. The only graphs it can query
+are the ones you asked it to write.
 
 A ticker loads RoboSystems' published parse of the filing when one exists, and
 the answer's `read_from` says which copy you have; `--pure` parses from EDGAR

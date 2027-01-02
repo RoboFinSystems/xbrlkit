@@ -205,6 +205,31 @@ comparative): return the report's accession_number beside the value. Name the \
 type of every relationship and end with a LIMIT.
 """
 
+RDF_NOTE = """
+TRIPLESTORE
+- export_filing with format triplestore writes loaded filings as one \
+triplestore: an RDF store you query in SPARQL (pass `filings` for several). \
+Each filing is its holon, in its own named graphs, and run_sparql queries them \
+together. It is not the holon format, which writes one filing as an RDF file. \
+Use it when the question is best asked in SPARQL; for a company's years or a \
+set of peers joined node to node, the property graph (format lpg, run_cypher) \
+shares the entity, periods and units between reports, which a triplestore \
+does not.
+- run_sparql runs one read-only SPARQL query over a triplestore you wrote, the \
+newest by default. Declare PREFIX rs: <https://robosystems.ai/vocab/> and \
+PREFIX xbrli: <http://www.xbrl.org/2003/instance#>. A fact is an rs:Fact with \
+rs:element, rs:period, rs:entity and rs:numericValue (or rs:stringValue); an \
+element's qname is its rs:internalId ("us-gaap:Assets"); a period has \
+xbrli:instant, or xbrli:startDate and xbrli:endDate with rs:durationType \
+("annual", "quarterly"); a fact with no rs:dimension is the consolidated \
+total; the report is an rs:Report with rs:entity, rs:form, rs:accessionNumber \
+and rs:periodEndDate, and the entity's CIK is its rs:internalId. Reports share \
+only the standard taxonomy's elements, and those only within one taxonomy \
+year, so compare reports on values: an element's rs:internalId, a period's \
+dates, the entity's rs:internalId. Put the narrowest pattern first — pick the \
+reports in a subquery before joining their facts — and end with a LIMIT.
+"""
+
 ReadLength = Annotated[
   int, Field(description="Characters to read (max 8000).", ge=1, le=8000)
 ]
@@ -250,6 +275,7 @@ def build_server(
   with_document: bool | None = None,
   viewer: str = DEFAULT_VIEWER,
   graph_tools: bool | None = None,
+  rdf_tools: bool | None = None,
 ) -> Any:
   """The ``MCPServer`` with every tool registered against ``session``.
 
@@ -260,12 +286,16 @@ def build_server(
   only origin allowed to read what it serves. ``graph_tools`` registers
   ``run_cypher`` over the graphs ``export_filing`` writes; by default it is on
   exactly when LadybugDB is installed (the ``lpg`` extra), so a server without
-  it lists no tool it cannot run.
+  it lists no tool it cannot run. ``rdf_tools`` registers ``run_sparql`` over
+  the triplestores ``export_filing`` writes, on the same rule: on exactly when
+  Oxigraph is installed (the ``rdf`` extra).
   """
   from mcp.server import MCPServer
 
   if graph_tools is None:
     graph_tools = importlib.util.find_spec("ladybug") is not None
+  if rdf_tools is None:
+    rdf_tools = importlib.util.find_spec("pyoxigraph") is not None
   whole = (not pure) if with_document is None else bool(with_document)
   export_dir = Path(out_dir or DEFAULT_EXPORT_DIR).expanduser().resolve()
   # Started on the first view_filing call and left running: the browser
@@ -276,6 +306,7 @@ def build_server(
     title="xbrlkit",
     instructions=INSTRUCTIONS
     + (GRAPH_NOTE if graph_tools else "")
+    + (RDF_NOTE if rdf_tools else "")
     + (PURE_NOTE if pure else ""),
     version=__version__,
   )
@@ -913,7 +944,12 @@ def build_server(
       "and `icebug`, "
       "`filings` stacks several loaded filings into one graph: what they share "
       "(the entity, periods, units, labels) is stored once and every fact stays "
-      "on its own report." + (" run_cypher queries the result." if graph_tools else "")
+      "on its own report."
+      + (" run_cypher queries the result." if graph_tools else "")
+      + " `triplestore` writes the filing, or several with `filings`, as one "
+      "triplestore, an RDF store you query in SPARQL (an Oxigraph directory; "
+      "needs the rdf extra): each filing's holon in its own named graphs."
+      + (" run_sparql queries it." if rdf_tools else "")
     ),
     structured_output=False,
   )
@@ -926,6 +962,7 @@ def build_server(
         "oim",
         "lpg",
         "icebug",
+        "triplestore",
         "model",
         "databook",
         "workbook",
@@ -938,7 +975,7 @@ def build_server(
       Field(
         description=(
           "Several loaded filings' ids (tickers or accessions also work) to "
-          "stack into one graph; lpg and icebug only. Replaces `filing`."
+          "put into one graph; lpg, icebug and triplestore only. Replaces `filing`."
         )
       ),
     ] = None,
@@ -946,8 +983,8 @@ def build_server(
       str | None,
       Field(
         description=(
-          "The stacked graph's file name, without extension; defaults to "
-          "`<ticker>-stack`."
+          "The graph's file name when `filings` is given, without extension; "
+          "defaults to `<ticker>-stack`."
         )
       ),
     ] = None,
@@ -1288,6 +1325,38 @@ def build_server(
       ] = None,
     ) -> str:
       return run(lambda: tools.run_cypher(export_dir, query, graph))
+
+  if rdf_tools:
+
+    @server.tool(
+      name="run_sparql",
+      description=(
+        "Run one read-only SPARQL query over a triplestore export_filing wrote "
+        "with format triplestore (one filing or several) and return the rows, "
+        "at most 200. `graph` names it (the `graph` export_filing returned); "
+        "omit it for the newest. Declare your prefixes: rs: "
+        "<https://robosystems.ai/vocab/>, xbrli: "
+        "<http://www.xbrl.org/2003/instance#>. A fact is an rs:Fact with "
+        "rs:element, rs:period, rs:entity and rs:numericValue; an element's "
+        'qname is its rs:internalId ("us-gaap:Assets"); a period has '
+        "xbrli:instant, or xbrli:startDate and xbrli:endDate; a fact with no "
+        "rs:dimension is the consolidated total. A query with no GRAPH clause "
+        "reads every report in the triplestore, merged; reports share only the "
+        "standard taxonomy's elements, so compare them on values (an "
+        "element's rs:internalId, a period's dates). Put the narrowest "
+        "pattern first and end with a LIMIT; a query runs for 60 s at most. "
+        "Updates, SERVICE and FROM are refused."
+      ),
+      structured_output=False,
+    )
+    def run_sparql(
+      query: Annotated[str, Field(description="A read-only SPARQL query.")],
+      graph: Annotated[
+        str | None,
+        Field(description="The triplestore to query; the newest when omitted."),
+      ] = None,
+    ) -> str:
+      return run(lambda: tools.run_sparql(export_dir, query, graph))
 
   return server
 

@@ -139,6 +139,7 @@ EXPORT_FORMATS = {
   "oim": "oim.json",
   "lpg": "lbdb",
   "icebug": "icebug",
+  "triplestore": "oxigraph",
   "model": "model.json",
   "databook": "databook.md",
   "workbook": "xlsx",
@@ -2856,6 +2857,8 @@ def export_filing(lf: LoadedFiling, format: str, out_dir: Path) -> dict[str, Any
   fmt = (format or "").strip().lower()
   if fmt not in EXPORT_FORMATS:
     raise ToolError(f"format must be one of {sorted(EXPORT_FORMATS)}, not {format!r}")
+  if fmt == "triplestore":
+    return export_store([lf], out_dir)
   out_dir = _export_dir(out_dir)
   stem = re.sub(r"[^A-Za-z0-9._-]+", "-", lf.id) or lf.accession
   target = out_dir / f"{stem}.{EXPORT_FORMATS[fmt]}"
@@ -2960,9 +2963,11 @@ def export_graph(
   or an icebug-disk tree. What they share is stored once and every fact stays
   on its own report, so a query across them reads one graph."""
   fmt = (format or "").strip().lower()
+  if fmt == "triplestore":
+    return export_store(filings, out_dir, name)
   if fmt not in GRAPH_FORMATS:
     raise ToolError(
-      f"only the graph formats {list(GRAPH_FORMATS)} stack several filings; "
+      f"only the graph formats {[*GRAPH_FORMATS, 'triplestore']} take several filings; "
       f"{format!r} is one document per filing — export each on its own"
     )
   unique = list({lf.id: lf for lf in filings}.values())
@@ -3006,6 +3011,94 @@ def export_graph(
       "periods": counts.get("Period", 0),
     },
   }
+
+
+def export_store(
+  filings: list[LoadedFiling], out_dir: Path, name: str | None = None
+) -> dict[str, Any]:
+  """Write loaded filings as one triplestore (an Oxigraph directory): each
+  filing's holon in its own named graphs, and every statement once more in the
+  merge a query with no ``GRAPH`` clause reads. ``run_sparql`` queries it."""
+  unique = list({lf.id: lf for lf in filings}.values())
+  if not unique:
+    raise ToolError("pass at least one loaded filing")
+  out_dir = _export_dir(out_dir)
+  stem = re.sub(r"[^A-Za-z0-9._-]+", "-", name or _stack_name(unique)).strip("-.")
+  if not stem:
+    raise ToolError(f"{name!r} is not a usable name")
+  target = out_dir / f"{stem}.{EXPORT_FORMATS['triplestore']}"
+  try:
+    from xbrlkit.serialize import to_holon
+    from xbrlkit.store import build_store_from_text
+
+    built = build_store_from_text(
+      target, ((lf.id, to_holon(lf.model)) for lf in unique)
+    )
+  except ImportError as exc:
+    raise ToolError(
+      "the triplestore format needs `pip install 'xbrlkit[rdf]'`"
+    ) from exc
+  except ValueError as exc:
+    raise ToolError(
+      f"these filings could not be written as a triplestore: {exc}"
+    ) from exc
+  return {
+    "format": "triplestore",
+    "path": str(target),
+    "graph": target.name,
+    "filings": [lf.id for lf in unique],
+    "counts": {"reports": built.reports, "quads": built.counts.get("quads", 0)},
+    "next": (
+      "run_sparql queries it. Declare PREFIX rs: <https://robosystems.ai/vocab/>; "
+      "a query with no GRAPH clause reads every report in the store."
+    ),
+  }
+
+
+def list_stores(out_dir: Path) -> list[Path]:
+  """The triplestores in ``out_dir``, newest first."""
+  out_dir = Path(out_dir)
+  if not out_dir.is_dir():
+    return []
+  found = [p for p in out_dir.iterdir() if p.is_dir() and (p / "CURRENT").is_file()]
+  return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def run_sparql(
+  out_dir: Path, query: str, graph: str | None = None, max_rows: int | None = None
+) -> dict[str, Any]:
+  """One read-only SPARQL query over a triplestore ``export_filing`` wrote into
+  ``out_dir`` — the newest one when ``graph`` is omitted."""
+  from xbrlkit.query import SparqlError
+  from xbrlkit.store import DEFAULT_MAX_ROWS
+  from xbrlkit.store import run_sparql as run
+
+  stores = list_stores(out_dir)
+  names = [p.name for p in stores]
+  if not stores:
+    raise ToolError(
+      "no triplestore to query: write one first with export_filing (format triplestore; "
+      "pass `filings` to put several in it)"
+    )
+  if graph:
+    wanted = graph.strip()
+    hit = next((p for p in stores if p.name == wanted), None) or next(
+      (p for p in stores if p.stem == wanted), None
+    )
+    if hit is None:
+      raise ToolError(
+        f"no triplestore {graph!r} in the output directory; triplestores: {names}"
+      )
+  else:
+    hit = stores[0]
+  rows = max(1, min(int(max_rows or DEFAULT_MAX_ROWS), DEFAULT_MAX_ROWS))
+  try:
+    result = run(hit, query, max_rows=rows)
+  except ImportError as exc:
+    raise ToolError("run_sparql needs `pip install 'xbrlkit[rdf]'`") from exc
+  except SparqlError as exc:
+    raise ToolError(str(exc)) from exc
+  return {"graph": hit.name, **result}
 
 
 def _stack_name(filings: list[LoadedFiling]) -> str:

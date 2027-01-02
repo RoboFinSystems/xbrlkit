@@ -515,3 +515,38 @@ def test_a_closed_store_lets_go_of_its_directory(tmp_path) -> None:
   # On Windows this fails while anything still holds the store's files open.
   shutil.rmtree(path)
   assert not path.exists()
+
+
+# --- a query with a time limit, as the MCP tool runs it -------------------------
+
+
+def test_run_sparql_returns_plain_rows_with_a_cap_and_a_time_limit(tmp_path) -> None:
+  from xbrlkit.store import build_store, run_sparql
+
+  store = tmp_path / "reports.oxigraph"
+  build_store(store, _two_holons(tmp_path))
+
+  answer = run_sparql(store, _FACTS)
+  assert answer["columns"] == ["v"] and answer["row_count"] == 6
+  # A numeric literal comes back as a number, not as its text.
+  assert [row["v"] for row in answer["rows"]] == [600, 600, 900, 900, 1000, 1000]
+  capped = run_sparql(store, _FACTS, max_rows=2)
+  assert len(capped["rows"]) == 2 and capped["row_count"] == 6
+  assert "2 of 6 rows" in capped["note"]
+  none = run_sparql(store, _RS + "SELECT ?f WHERE { ?f a rs:Nothing }")
+  assert none["row_count"] == 0 and "0 rows" in none["note"]
+
+  assert run_sparql(store, "ASK { ?s ?p ?o }") == {"answer": True}
+  built = run_sparql(store, _RS + "CONSTRUCT { ?f a rs:Fact } WHERE { ?f a rs:Fact }")
+  assert (
+    built["columns"] == ["subject", "predicate", "object"] and built["row_count"] == 6
+  )
+
+  with pytest.raises(SparqlRefused):
+    run_sparql(store, "DELETE WHERE { ?s ?p ?o }")
+  with pytest.raises(SparqlError, match="Not a valid SPARQL query"):
+    run_sparql(store, "SELEKT nothing")
+  with pytest.raises(SparqlError, match="timed out"):
+    run_sparql(store, _FACTS, timeout_s=0.0)
+  with pytest.raises(SparqlError, match="not an RDF store"):
+    run_sparql(tmp_path / "acme.holon.jsonld", _FACTS)

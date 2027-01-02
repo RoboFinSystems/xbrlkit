@@ -49,6 +49,7 @@ should be; rdflib keeps it as a path on the machine that read the file.
 
 from __future__ import annotations
 
+import multiprocessing
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -277,6 +278,135 @@ def format_result(result: Any, fmt: str = "table") -> str:
   return format_rows(header, rows, fmt)
 
 
+DEFAULT_MAX_ROWS = 200
+TIMEOUT_S = 60.0
+
+
+def run_sparql(
+  path: str | Path,
+  query: str,
+  *,
+  max_rows: int = DEFAULT_MAX_ROWS,
+  timeout_s: float = TIMEOUT_S,
+) -> dict[str, Any]:
+  """Run one read-only query over the RDF store at ``path``, with a time limit.
+
+  The shape :func:`xbrlkit.cypher.run_cypher` returns, for a caller that
+  cannot wait on a query written badly: ``columns``, ``row_count`` (every row
+  the query produced) and ``rows`` (the first ``max_rows``, one dict of plain
+  values per row). An ``ASK`` returns ``answer``; a ``CONSTRUCT`` or
+  ``DESCRIBE`` returns its triples as ``subject``, ``predicate``, ``object``
+  rows.
+
+  The query runs in a spawned worker, as the Cypher one does and for the same
+  reason: the engine evaluates in-process and cannot be interrupted, and a
+  join written in the wrong order can run for minutes. The store is opened
+  read-only. Raises :class:`~xbrlkit.query.SparqlRefused` for a query that
+  writes or reaches out, and :class:`~xbrlkit.query.SparqlError` for one that
+  is not valid, fails, or runs out of time.
+  """
+  path = Path(path)
+  if store_kind(path) != "rdf":
+    raise SparqlError(f"{path} is not an RDF store")
+  check_sparql(query)
+  _oxigraph()  # the extra's own message, before a worker is spawned to find out
+  ctx = multiprocessing.get_context("spawn")
+  receiver, sender = ctx.Pipe(duplex=False)
+  worker = ctx.Process(
+    target=_worker, args=(str(path), query, max_rows, sender), daemon=True
+  )
+  worker.start()
+  sender.close()
+  try:
+    if receiver.poll(timeout_s):
+      outcome = receiver.recv()
+      worker.join(5)
+      if "error" in outcome:
+        raise SparqlError(outcome["error"])
+      return outcome
+  except EOFError:
+    worker.join(5)
+    raise SparqlError("the query worker exited without an answer") from None
+  finally:
+    receiver.close()
+    if worker.is_alive():
+      worker.kill()
+      worker.join(5)
+  raise SparqlError(
+    f"The query timed out after {timeout_s:g}s. Put the narrowest pattern first: "
+    "pick the reports in a subquery, or name one with GRAPH <report#scene> { … }, "
+    "before joining their facts; and add a LIMIT."
+  )
+
+
+def _worker(path: str, query: str, max_rows: int, sender: Any) -> None:
+  try:
+    sender.send(_evaluate(path, query, max_rows))
+  except Exception as exc:  # the parent turns any failure into one error
+    sender.send({"error": f"SPARQL error: {exc}"})
+  finally:
+    sender.close()
+
+
+def _evaluate(path: str, query: str, max_rows: int) -> dict[str, Any]:
+  ox = _oxigraph()
+  store = HolonStore(path, read_only=True)
+  try:
+    result = store.query(query)
+    if isinstance(result, ox.QueryBoolean):
+      return {"answer": bool(result)}
+    if isinstance(result, ox.QueryTriples):
+      columns = ["subject", "predicate", "object"]
+      source = ((t.subject, t.predicate, t.object) for t in result)
+    else:
+      columns = [variable.value for variable in result.variables]
+      source = (tuple(row[i] for i in range(len(columns))) for row in result)
+    rows: list[dict[str, Any]] = []
+    total = 0
+    for terms in source:
+      total += 1
+      if len(rows) < max_rows:
+        rows.append({c: _plain(term) for c, term in zip(columns, terms, strict=True)})
+  finally:
+    store.close()
+  payload: dict[str, Any] = {"columns": columns, "row_count": total, "rows": rows}
+  if total > max_rows:
+    payload["note"] = (
+      f"showing {max_rows} of {total} rows; narrow the pattern or add a LIMIT"
+    )
+  elif total == 0:
+    payload["note"] = (
+      "0 rows: the pattern matched nothing. Check the prefixes, the element's "
+      'rs:internalId (e.g. "us-gaap:Assets") and the period shape (xbrli:instant '
+      "for a balance, xbrli:startDate and xbrli:endDate for a flow)."
+    )
+  return payload
+
+
+def _plain(term: Any) -> Any:
+  """An RDF term as the value a reader wants: a number for a numeric literal,
+  else its text; ``None`` for an unbound variable."""
+  if term is None:
+    return None
+  datatype = getattr(getattr(term, "datatype", None), "value", "")
+  local = datatype.rpartition("#")[2]
+  try:
+    if local in _INTEGER_TYPES:
+      return int(term.value)
+    if local in ("decimal", "double", "float"):
+      return float(term.value)
+    if local == "boolean":
+      return term.value == "true"
+  except ValueError:
+    pass
+  return term.value
+
+
+_INTEGER_TYPES = frozenset(
+  {"integer", "int", "long", "short", "nonNegativeInteger", "positiveInteger"}
+)
+
+
 # What a store is, by the name it is given when it is built.
 STORE_SUFFIXES = {
   ".oxigraph": "rdf",
@@ -325,7 +455,7 @@ def kind_by_name(path: str | Path) -> str:
 
 
 def build_store(path: str | Path, holons: Iterable[str | Path]) -> BuiltStore:
-  """Build one graph from several holons, replacing the store at ``path``.
+  """Build one graph from several holon files, replacing the store at ``path``.
 
   The suffix picks the kind (:data:`STORE_SUFFIXES`). Whatever the kind, the
   graph is written beside ``path`` and swapped in when it is whole, so a build
@@ -338,16 +468,22 @@ def build_store(path: str | Path, holons: Iterable[str | Path]) -> BuiltStore:
   reports that do not stack, and :class:`ImportError` naming the extra a kind
   needs.
   """
+  files = [Path(holon) for holon in holons]
+  return build_store_from_text(path, ((str(file), _holon_text(file)) for file in files))
+
+
+def build_store_from_text(
+  path: str | Path, holons: Iterable[tuple[str, str]]
+) -> BuiltStore:
+  """:func:`build_store` for holons already in hand: ``(name, text)`` pairs,
+  the name being what an error calls the one that could not be read."""
   path = Path(path)
   kind = kind_by_name(path)
-  files = [Path(holon) for holon in holons]
-  if not files:
-    raise ValueError("no holon to build the store from")
   _refuse_what_is_not_a_store(path, kind)
   building = path.with_name(path.name + ".building")
   _clear(building)
   try:
-    built = _write(kind, building, path, files)
+    built = _write(kind, building, path, holons)
   except BaseException:
     _clear(building)
     raise
@@ -357,17 +493,21 @@ def build_store(path: str | Path, holons: Iterable[str | Path]) -> BuiltStore:
   return built
 
 
-def _write(kind: str, building: Path, path: Path, files: list[Path]) -> BuiltStore:
+def _write(
+  kind: str, building: Path, path: Path, holons: Iterable[tuple[str, str]]
+) -> BuiltStore:
   if kind == "rdf":
     store = HolonStore(building)
     try:
       quads = 0
-      for file in files:
+      for name, text in holons:
         try:
-          quads += store.add(_holon_text(file)).quads
+          quads += store.add(text).quads
         except HolonError as exc:
-          raise ValueError(f"{file}: {exc}") from exc
+          raise ValueError(f"{name}: {exc}") from exc
       reports = len(store.reports())
+      if not reports:
+        raise ValueError("no holon to build the store from")
       store.flush()
       store.optimize()
     finally:
@@ -380,11 +520,13 @@ def _write(kind: str, building: Path, path: Path, files: list[Path]) -> BuiltSto
   from .serialize import build_lbug, merge_graph_tables, to_graph_tables, write_icebug
 
   parts = []
-  for file in files:
+  for name, text in holons:
     try:
-      parts.append(to_graph_tables(from_holon_json(_holon_text(file))))
+      parts.append(to_graph_tables(from_holon_json(text)))
     except HolonError as exc:
-      raise ValueError(f"{file}: {exc}") from exc
+      raise ValueError(f"{name}: {exc}") from exc
+  if not parts:
+    raise ValueError("no holon to build the store from")
   try:
     tables = merge_graph_tables(parts)
   except ValueError as exc:

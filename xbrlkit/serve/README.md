@@ -98,8 +98,9 @@ The tools are the shapes a reader needs, not a query language.
 | `documents`, `read_document` | what else was filed — exhibits, an 8-K's press release, a 13F's holdings table — each with its URL and whether it reads natively; and reading one |
 | `records` | an XML filing's own tables — a Form 4's transactions and holdings, a 13F's positions — as rows, with the header fields beside them |
 | `search_text`, `read_text` | regex search over the readable text — the whole primary document, or the tagged text blocks alone — and paging from an offset. A pattern that matches more than came back also says where the matches fall, by section, busiest first, and how many further sections hold the rest; one that matches nothing counts its own words separately, so a phrase the filer words differently is a step rather than a dead end |
-| `export_filing` | the filing as ClawDog, holon, Tavi, xBRL-JSON, a LadybugDB database (the graph to query), an experimental icebug-disk tree, `model` (the parse itself, reloadable without Arelle), a DataBook (the report as Markdown to read) or a workbook (an Excel file, a sheet per section; needs the `xlsx` extra), written under `--out-dir` (`~/xbrlkit/output` by default). With `filings`, the two graph formats stack several loaded filings into one graph — a company's years, or peers — keeping what they share once and every fact on its own report |
+| `export_filing` | the filing as ClawDog, holon, Tavi, xBRL-JSON, a LadybugDB database (the graph to query), an experimental icebug-disk tree, a triplestore (an RDF store to query in SPARQL; needs the `rdf` extra), `model` (the parse itself, reloadable without Arelle), a DataBook (the report as Markdown to read) or a workbook (an Excel file, a sheet per section; needs the `xlsx` extra), written under `--out-dir` (`~/xbrlkit/output` by default). With `filings`, the graph formats and the triplestore take several loaded filings as one graph: the two graph formats stack them — a company's years, or peers — keeping what they share once and every fact on its own report |
 | `run_cypher` | one read-only Cypher query over a graph `export_filing` wrote, single or stacked, with a 60-second limit and at most 200 rows. **Listed only when LadybugDB is installed** (`xbrlkit[lpg]`): without it there is no graph to query |
+| `run_sparql` | one read-only SPARQL query over a triplestore `export_filing` wrote (format `triplestore`: an RDF store holding one loaded filing or several, each as its holon in its own named graphs), with the same 60-second limit and 200 rows. A query with no `GRAPH` clause reads every report in it. **Listed only when Oxigraph is installed** (`xbrlkit[rdf]`) |
 | `view_filing` | the filing rendered as a report in the browser: it is serialized, served from an unguessable path on loopback (readable only by the viewer's origin, for as long as this server runs), and the link comes back to hand to the user |
 | `search_filings` | which filings across EDGAR match a phrase, form, date range or filer — the discovery step before `load_filing`, since every hit carries the `cik:accession` that loads it. Returns a page and the total matched; EDGAR's full-text index begins in 2001 |
 | `start_report`, `add_section`, `add_facts`, `remove_facts` | a report authored from a document a page at a time: see [Authoring a report](#authoring-a-report) |
@@ -256,9 +257,11 @@ Two things in the `--from` matter: the **`[mcp]` extra** — `uvx xbrlkit` alone
 resolves the package without it, and `serve` stops with a message naming it —
 and **`@latest`**, without which `uvx` keeps reusing the environment it built
 the first time and never sees a new release. The `mcp` extra alone serves every
-tool but `run_cypher`; add `lpg` for the graph tools — `--from
+tool but `run_cypher` and `run_sparql`; add `lpg` for the graph tools — `--from
 "xbrlkit[mcp,lpg]@latest"` — which also lets `export_filing` write `.lbdb` and
-icebug-disk graphs. Add `xlsx` for `export_filing`'s workbook format.
+icebug-disk graphs. Add `rdf` for the triplestore format and `run_sparql`, and
+`xlsx` for `export_filing`'s workbook format. `"xbrlkit[all]@latest"` is all of
+them.
 
 Clients that launch a server themselves run the same command over stdio:
 
