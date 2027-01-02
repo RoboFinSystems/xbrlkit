@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -289,6 +289,9 @@ def _algebra_names(node: Any, found: set[str] | None = None) -> set[str]:
   found = set() if found is None else found
   if isinstance(node, CompValue):
     found.add(node.name)
+    for value in node.values():
+      _algebra_names(value, found)
+  elif isinstance(node, Mapping):
     for value in node.values():
       _algebra_names(value, found)
   elif isinstance(node, (list, tuple, set, frozenset)):

@@ -290,6 +290,10 @@ def test_sparql_that_is_not_valid_says_so_and_is_not_a_refusal() -> None:
   with pytest.raises(SparqlError, match="PREFIX rs:") as undeclared:
     check_sparql("SELECT * WHERE { ?f a rs:Fact }")
   assert not isinstance(undeclared.value, SparqlRefused)
+  # An update that does not parse is not valid either; only a real one is refused.
+  with pytest.raises(SparqlError, match="Not a valid SPARQL query") as broken:
+    check_sparql("INSERT DATA { <urn:a> <urn:b> }")
+  assert not isinstance(broken.value, SparqlRefused)
 
 
 def test_query_command_runs_sparql_over_one_holon_or_several(tmp_path, capsys) -> None:

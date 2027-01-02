@@ -225,10 +225,12 @@ xbrlkit query --in output/0000320193-23-000106.holon.jsonld --sparql-file assets
 - **Read-only, and on this machine.** An update, a `SERVICE` clause, and `FROM`
   or `FROM NAMED` are refused before anything runs (exit code 2; 1 for a query
   that is not valid).
-- **`--format table | csv | json`** for the rows. A `CONSTRUCT` or `DESCRIBE`
-  prints Turtle.
+- **`--format table | csv | json`** for the rows. The table prints plain
+  values, so use `csv` or `json` when a script reads the result. A `CONSTRUCT`
+  or `DESCRIBE` prints Turtle.
 - **rdflib does the work**, which suits a report or a handful: a join across
-  dozens of filings gets slow.
+  dozens of filings gets slow. Nothing caps what a query costs, so give one
+  that could return a great deal a `LIMIT`.
 
 From Python it is `xbrlkit.query.load_holons([...])` and `run_sparql(dataset, query)`.
 
