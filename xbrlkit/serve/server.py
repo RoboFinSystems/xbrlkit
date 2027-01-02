@@ -1341,7 +1341,8 @@ def build_server(
         'qname is its rs:internalId ("us-gaap:Assets"); a period has '
         "xbrli:instant, or xbrli:startDate and xbrli:endDate; a fact with no "
         "rs:dimension is the consolidated total. A query with no GRAPH clause "
-        "reads every report in the triplestore, merged; reports share only the "
+        "reads every report in the triplestore, merged, and GRAPH "
+        "<report IRI#scene> { … } reads one; reports share only the "
         "standard taxonomy's elements, so compare them on values (an "
         "element's rs:internalId, a period's dates). Put the narrowest "
         "pattern first and end with a LIMIT; a query runs for 60 s at most. "

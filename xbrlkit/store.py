@@ -385,21 +385,28 @@ def _evaluate(path: str, query: str, max_rows: int) -> dict[str, Any]:
 
 def _plain(term: Any) -> Any:
   """An RDF term as the value a reader wants: a number for a numeric literal,
-  else its text; ``None`` for an unbound variable."""
+  else its text; ``None`` for an unbound variable.
+
+  A whole number stays an ``int`` whatever its datatype, so a reported amount
+  is exact however large it is; only a value with a fraction or an exponent
+  becomes a ``float``.
+  """
   if term is None:
     return None
   datatype = getattr(getattr(term, "datatype", None), "value", "")
   local = datatype.rpartition("#")[2]
+  text = term.value
   try:
     if local in _INTEGER_TYPES:
-      return int(term.value)
+      return int(text)
     if local in ("decimal", "double", "float"):
-      return float(term.value)
+      whole = text.lstrip("+-").isdigit()
+      return int(text) if whole else float(text)
     if local == "boolean":
-      return term.value == "true"
+      return text == "true"
   except ValueError:
     pass
-  return term.value
+  return text
 
 
 _INTEGER_TYPES = frozenset(

@@ -528,8 +528,10 @@ def test_run_sparql_returns_plain_rows_with_a_cap_and_a_time_limit(tmp_path) -> 
 
   answer = run_sparql(store, _FACTS)
   assert answer["columns"] == ["v"] and answer["row_count"] == 6
-  # A numeric literal comes back as a number, not as its text.
+  # A numeric literal comes back as a number, not as its text, and a whole
+  # one as an int, so an amount is exact however large it is.
   assert [row["v"] for row in answer["rows"]] == [600, 600, 900, 900, 1000, 1000]
+  assert all(isinstance(row["v"], int) for row in answer["rows"])
   capped = run_sparql(store, _FACTS, max_rows=2)
   assert len(capped["rows"]) == 2 and capped["row_count"] == 6
   assert "2 of 6 rows" in capped["note"]

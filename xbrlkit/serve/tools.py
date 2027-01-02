@@ -3061,6 +3061,9 @@ def list_stores(out_dir: Path) -> list[Path]:
   if not out_dir.is_dir():
     return []
   found = [p for p in out_dir.iterdir() if p.is_dir() and (p / "CURRENT").is_file()]
+  # A folder's own time moves when it is created or swapped in, not when files
+  # inside it change. That is enough here: a triplestore is always built beside
+  # its path and swapped in whole, never updated in place.
   return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
