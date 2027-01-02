@@ -158,8 +158,16 @@ The holon's `elementType`, the LPG `Element.is_domain_member` and ClawDog's
 
 ### Which networks a filing has
 
-A network relates concepts. Two things in a filing's taxonomy look like
+A network relates concepts. Three things in a filing's taxonomy look like
 networks to Arelle and are not read as the filing's:
+
+- **Arelle's own groups.** Beside each base set Arelle keeps the same arcs
+  under a name of its own for a group of arcroles: `XBRL-dimensions` for the
+  six dimensional ones, and `XBRL-formulae`, `Table-rendering` and
+  `XBRL-footnotes`. None is an arcrole (an arcrole is an absolute URI), and
+  every arc under one is already read under its own. Taken for a definition
+  network, `XBRL-dimensions` gave the model each dimensional relationship
+  twice: 703 of the 2,593 relationships a holon of NVIDIA's FY2026 10-K held.
 
 - **The formula linkbase.** Its arcs tie an assertion to its variables and
   filters, which are linkbase resources and not concepts. They are never part

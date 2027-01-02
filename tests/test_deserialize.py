@@ -929,6 +929,34 @@ def test_holon_keeps_the_target_role(model: XbrlModel) -> None:
   assert by_target["us-gaap:SegmentTable"] is None
 
 
+@pytest.mark.parametrize("fmt", ["holon", "clawdog"])
+def test_a_file_from_before_reads_each_dimensional_relationship_once(
+  model: XbrlModel, fmt: str
+) -> None:
+  """A parse used to file a role's dimensional arcs a second time, as a network
+  under Arelle's name for the group, and the holons and model documents written
+  then still carry them. They are left out on the way in, so a graph built
+  from an older file has the rows a fresh parse gives."""
+  proper = next(n for n in model.networks if n.kind == "definition")
+  wanted = [(a.from_qname, a.to_qname, a.arcrole) for a in proper.arcs]
+  model.networks.append(
+    Network(
+      role_uri=proper.role_uri,
+      definition=proper.definition,
+      kind="definition",
+      arcs=[a.model_copy(update={"arcrole": "XBRL-dimensions"}) for a in proper.arcs],
+    )
+  )
+  got = _through(model, fmt)
+  read = [
+    (a.from_qname, a.to_qname, a.arcrole)
+    for n in got.networks
+    if n.kind == "definition"
+    for a in n.arcs
+  ]
+  assert sorted(read) == sorted(wanted)
+
+
 def test_holon_gaps_are_declared(model: XbrlModel) -> None:
   got, gaps = from_holon_report(to_holon(model))
   reported = " ".join(gaps.missing)

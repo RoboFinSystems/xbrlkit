@@ -126,6 +126,24 @@ def test_a_formula_arc_is_never_part_of_a_network(networks):
   assert registered == ["ifrs-full:AssetsAbstract", "ifrs-full:Assets"]
 
 
+@pytest.mark.parametrize(
+  "group", ["XBRL-dimensions", "XBRL-formulae", "Table-rendering", "XBRL-footnotes"]
+)
+def test_arelle_s_name_for_a_group_of_base_sets_is_not_a_network(networks, group):
+  """Arelle files a role's arcs a second time under a name of its own for the
+  group. Read as an arcrole, it repeated every dimensional relationship."""
+  items, member = _concept("t:Items"), _concept("t:Member")
+  sets = {
+    (group, STATEMENT): [_arc(items, member, OWN)],
+    (XbrlConst.domainMember, STATEMENT): [_arc(items, member, OWN)],
+  }
+  made, registered = networks(sets)
+  assert [(n.kind, [a.arcrole for a in n.arcs]) for n in made] == [
+    ("definition", [XbrlConst.domainMember])
+  ]
+  assert registered == ["t:Items", "t:Member"]
+
+
 def test_a_table_no_fact_can_be_reported_against_is_left_out(networks):
   made, registered = networks(_empty_table())
   assert made == []

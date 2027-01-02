@@ -605,8 +605,9 @@ class ReportDraft:
         keep = live(arcs)
         kept = [a for a in arcs if a.to_qname in keep]
       elif network.kind == "definition":
-        # A parse also files a role's dimensional arcs together under a
-        # relationship-set name that is not an arcrole; the arcs proper follow.
+        # A parse once filed a role's dimensional arcs a second time under a
+        # relationship-set name that is not an arcrole, and a taxonomy read
+        # from a model written then still has them; the arcs proper follow.
         arcs = [a for a in network.arcs if (a.arcrole or "").startswith("http")]
         if any(a.arcrole == DIM_DOMAIN_MEMBER for a in arcs):
           arcs += own_members

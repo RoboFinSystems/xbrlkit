@@ -361,6 +361,19 @@ class Arc(BaseModel):
   target_role: str | None = None
 
 
+def is_arcrole(value: str | None) -> bool:
+  """Whether a relationship's arcrole is one: an absolute URI, as XLink has it.
+
+  Arelle also files a linkbase's arcs under names of its own, each for a group
+  of arcroles: ``XBRL-dimensions`` for the six dimensional ones, and
+  ``XBRL-formulae``, ``Table-rendering`` and ``XBRL-footnotes`` beside it.
+  Every arc under such a name is already there under its own arcrole, so a
+  reader that takes the name for an arcrole holds each of those relationships
+  twice, the second time under a name that is no URI.
+  """
+  return bool(value) and ":" in value
+
+
 class Network(BaseModel):
   """One extended-link-role network (a statement or disclosure), one linkbase kind."""
 

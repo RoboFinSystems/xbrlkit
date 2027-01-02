@@ -55,6 +55,7 @@ from ..model import (
   Unit,
   XbrlFact,
   XbrlModel,
+  is_arcrole,
 )
 from ..namespaces import (
   AS_FILED_STYLE,
@@ -887,6 +888,11 @@ def _networks(
     role_uri = _text(node.get("role"))
     kind = _network_kind(node)
     if not role_uri or kind is None:
+      continue
+    # A holon written before the parse left them out carries every dimensional
+    # relationship a second time, under Arelle's name for the group.
+    stated = _text(node.get("arcrole"))
+    if stated and not is_arcrole(stated):
       continue
     grouped.setdefault((role_uri, kind), []).append(node)
 

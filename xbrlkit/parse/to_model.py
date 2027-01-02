@@ -61,6 +61,7 @@ from xbrlkit.model import (
   UnverifiedReason,
   XbrlFact,
   XbrlModel,
+  is_arcrole,
 )
 from xbrlkit.parse.ids import fact_id, unit_id
 from xbrlkit.periods import duration_period, forever_period, instant_period
@@ -1424,7 +1425,13 @@ def _classify_arcrole(arcrole: str) -> NetworkKind | None:
   linkbase as much as the 2003 one is: a filer that adopted it declares the
   same roll-ups under the newer arcrole, and reading those as definition
   arcs left every such filing with no calculation network and no footing.
+
+  Arelle's own name for a group of base sets (:func:`xbrlkit.model.is_arcrole`)
+  is skipped: read as a definition network, ``XBRL-dimensions`` repeated every
+  dimensional relationship of its role.
   """
+  if not is_arcrole(arcrole):
+    return None
   if arcrole == XbrlConst.parentChild:
     return "presentation"
   if arcrole in (XbrlConst.summationItem, XbrlConst.summationItem11):

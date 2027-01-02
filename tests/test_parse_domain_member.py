@@ -224,6 +224,43 @@ def test_a_dimension_member_is_still_a_member(model: XbrlModel, qname: str):
   assert model.concepts[qname].is_domain_member
 
 
+def test_each_dimensional_relationship_is_read_once(model: XbrlModel):
+  """Arelle also files a role's dimensional arcs together under its own name
+  for the group, ``XBRL-dimensions``. Read as one more definition network it
+  gave the model, the holon and the property graph each of them twice."""
+  arcs = [a for n in model.networks if n.kind == "definition" for a in n.arcs]
+  assert {a.arcrole.rsplit("/", 1)[-1] for a in arcs} == {
+    "all",
+    "hypercube-dimension",
+    "dimension-domain",
+    "dimension-default",
+    "domain-member",
+  }
+  assert len(arcs) == 9
+  written = [
+    node
+    for node in _nodes(json.loads(to_holon(model)))
+    if node.get("associationType") == "definition"
+  ]
+  assert len(written) == 9
+  assert all(str(node["arcrole"]).startswith("http://") for node in written)
+  rows = to_graph_tables(model).nodes["Association"]
+  assert sum(1 for row in rows if "/int/dim/" in row["arcrole"]) == 9
+  assert not [row for row in rows if "://" not in row["arcrole"]]
+
+
+def _nodes(value: object) -> list[dict]:
+  found: list[dict] = []
+  if isinstance(value, dict):
+    found.append(value)
+    for child in value.values():
+      found.extend(_nodes(child))
+  elif isinstance(value, list):
+    for child in value:
+      found.extend(_nodes(child))
+  return found
+
+
 def test_the_holon_writes_each_element_type(model: XbrlModel):
   types = _holon_types(model)
   assert {q: types[q] for q in EXPECTED_TYPES} == EXPECTED_TYPES
