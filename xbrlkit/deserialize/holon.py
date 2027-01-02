@@ -142,6 +142,42 @@ class HolonError(ValueError):
   """The document is not a holon this importer can read."""
 
 
+def require_inline_context(text: str) -> None:
+  """Raise :class:`HolonError` unless every context the holon uses is in the file.
+
+  A holon is read from its own text and nothing else. This reader takes its
+  prefixes from the context objects written in the document; a reader that
+  parses the text as JSON-LD would go by whatever the context names. So before
+  a holon is handed to one, every ``@context`` must be an object (or a list of
+  them), at any depth, and none may import another.
+  """
+  try:
+    document = json.loads(text)
+  except ValueError as exc:
+    raise HolonError(f"not JSON: {exc}") from exc
+  pending: list[Any] = [document]
+  while pending:
+    node = pending.pop()
+    if isinstance(node, Mapping):
+      for key, value in node.items():
+        if key == "@import" or (key == "@context" and not _is_inline(value)):
+          raise HolonError(
+            "the holon names a context it does not carry; a holon holds its "
+            "context in the file"
+          )
+        pending.append(value)
+    elif isinstance(node, list):
+      pending.extend(node)
+
+
+def _is_inline(context: Any) -> bool:
+  if context is None or isinstance(context, Mapping):
+    return True
+  return isinstance(context, list) and all(
+    item is None or isinstance(item, Mapping) for item in context
+  )
+
+
 @dataclass
 class ImportGaps:
   """What the holon could not supply, per field of the model."""

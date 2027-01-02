@@ -49,6 +49,7 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
 from rdflib.query import Result
 
+from .deserialize.holon import require_inline_context
 from .namespaces import HOLON_VOCAB
 
 RESULT_FORMATS = ("table", "csv", "json")
@@ -91,7 +92,12 @@ class FactRow:
 
 
 def parse_holon(text: str) -> Graph:
-  """Parse dataset-form holon JSON-LD into one queryable graph (graphs unioned)."""
+  """Parse dataset-form holon JSON-LD into one queryable graph (graphs unioned).
+
+  Raises :class:`~xbrlkit.deserialize.holon.HolonError` for a holon that uses a
+  context it does not carry.
+  """
+  require_inline_context(text)
   ds = Dataset()
   ds.parse(data=text, format="json-ld")
   g = Graph()
